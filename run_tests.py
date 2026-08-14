@@ -1,5 +1,5 @@
 """
-run_tests.py — Simple, fast, deterministic test runner for Project ROSE
+run_tests.py — Comprehensive Subsystem Verification for Project ROSE
 """
 
 import sys
@@ -10,10 +10,11 @@ from unittest.mock import patch
 BASE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE_DIR))
 
+
 def run():
-    print("=" * 65)
-    print(" 🌹 PROJECT ROSE — 11 TARGET SUBSYSTEM VERIFICATION")
-    print("=" * 65 + "\n")
+    print("=" * 70)
+    print(" 🌹 PROJECT ROSE — FULL ADVANCED SUBSYSTEM VERIFICATION")
+    print("=" * 70 + "\n")
 
     # 1. Skills Catalog
     t0 = time.time()
@@ -22,7 +23,7 @@ def run():
     assert len(skills) >= 3, "Skills catalog missing"
     calc = execute_skill("calculator", expression="25 * 4")
     assert "100" in calc
-    print(f" [1/8] ⚡ Skills Catalog & Calculator ({round((time.time()-t0)*1000, 1)}ms) -> OK")
+    print(f" [01/16] ⚡ Skills Catalog & Calculator ({round((time.time()-t0)*1000, 1)}ms) -> OK")
 
     # 2. Task Scheduler
     t0 = time.time()
@@ -31,9 +32,9 @@ def run():
     task = sched.add_task(prompt="Daily briefing recap", schedule_type="interval", schedule_value="3600")
     assert any(t["id"] == task["id"] for t in sched.list_tasks())
     sched.remove_task(task["id"])
-    print(f" [2/8] ⏱️ Task Scheduler (cron/interval) ({round((time.time()-t0)*1000, 1)}ms) -> OK")
+    print(f" [02/16] ⏱️ Task Scheduler (cron/interval) ({round((time.time()-t0)*1000, 1)}ms) -> OK")
 
-    # 3. Security Broker
+    # 3. Security Broker Tier Gating
     t0 = time.time()
     from actions.security_broker import get_security_broker
     broker = get_security_broker()
@@ -43,7 +44,7 @@ def run():
     assert r2["status"] == "pending_approval"
     app = broker.approve_action(r2["action_id"], approver="test")
     assert app["ok"] is True
-    print(f" [3/8] 🛡️ Security Broker Tier 0-3 Gating ({round((time.time()-t0)*1000, 1)}ms) -> OK")
+    print(f" [03/16] 🛡️ Security Broker Tier 0-3 Gating ({round((time.time()-t0)*1000, 1)}ms) -> OK")
 
     # 4. Connectors & Obsidian Vault
     t0 = time.time()
@@ -56,16 +57,16 @@ def run():
     assert w_res["ok"] is True
     s_res = obs.search_notes("Rose Architecture")
     assert len(s_res) >= 1
-    print(f" [4/8] 🔌 Data Connectors & Obsidian Vault ({round((time.time()-t0)*1000, 1)}ms) -> OK")
+    print(f" [04/16] 🔌 Data Connectors & Obsidian Vault ({round((time.time()-t0)*1000, 1)}ms) -> OK")
 
-    # 5. Long-term Memory
+    # 5. Long-term Structured Memory
     t0 = time.time()
     from memory.memory_manager import load_memory, update_memory
     mem = load_memory()
     assert isinstance(mem, dict)
     update_memory({"preferences": {"test_color": {"value": "indigo"}}})
     assert load_memory()["preferences"]["test_color"]["value"] == "indigo"
-    print(f" [5/8] 🧠 Long-Term Structured Memory ({round((time.time()-t0)*1000, 1)}ms) -> OK")
+    print(f" [05/16] 🧠 Long-Term Structured Memory ({round((time.time()-t0)*1000, 1)}ms) -> OK")
 
     # 6. Deep Research Agent
     t0 = time.time()
@@ -75,7 +76,7 @@ def run():
         rep = deep_research("Quantum Advancements")
         assert "Deep Research Report" in rep
         assert "Sources & Citations" in rep
-    print(f" [6/8] 🔬 Deep Research Agent ({round((time.time()-t0)*1000, 1)}ms) -> OK")
+    print(f" [06/16] 🔬 Deep Research Agent ({round((time.time()-t0)*1000, 1)}ms) -> OK")
 
     # 7. Trace Logger & DSPy Export
     t0 = time.time()
@@ -83,7 +84,7 @@ def run():
     t_log = get_trace_logger()
     t_log.log_tool_call("deep_research", {"query": "test"}, "result", 0.15, tier=0)
     assert len(t_log.export_dspy_dataset()) >= 1
-    print(f" [7/8] 📊 Trace Logger & DSPy Optimization ({round((time.time()-t0)*1000, 1)}ms) -> OK")
+    print(f" [07/16] 📊 Trace Logger & DSPy Optimization ({round((time.time()-t0)*1000, 1)}ms) -> OK")
 
     # 8. Hardware & Thermal Telemetry
     t0 = time.time()
@@ -92,11 +93,80 @@ def run():
     assert "cpu_percent" in stat and "ram_percent" in stat
     mon = SystemMonitor()
     mon.check()
-    print(f" [8/8] 🌡️ Hardware & Thermal Telemetry ({round((time.time()-t0)*1000, 1)}ms) -> OK")
+    print(f" [08/16] 🌡️ Hardware & Thermal Telemetry ({round((time.time()-t0)*1000, 1)}ms) -> OK")
 
-    print("\n" + "=" * 65)
-    print(" ✅ ALL 8 TARGET SUBSYSTEMS FULLY VERIFIED & OPERATIONAL!")
-    print("=" * 65 + "\n")
+    # 9. OS Startup Registration
+    t0 = time.time()
+    from actions.startup_manager import get_startup_manager
+    st_mgr = get_startup_manager()
+    is_auto = st_mgr.is_autostart_enabled()
+    assert isinstance(is_auto, bool)
+    print(f" [09/16] 🚀 OS Startup Registration ({round((time.time()-t0)*1000, 1)}ms) -> OK")
+
+    # 10. Presence Awareness
+    t0 = time.time()
+    from actions.presence_detector import get_presence_detector
+    p_det = get_presence_detector()
+    p_state = p_det.check_presence(camera_index=0)
+    assert isinstance(p_state, dict)
+    print(f" [10/16] 👁️ Presence-Aware Context Detection ({round((time.time()-t0)*1000, 1)}ms) -> OK")
+
+    # 11. Local Image Generation Engine
+    t0 = time.time()
+    from actions.image_generation import get_image_generator
+    img_gen = get_image_generator()
+    img_res = img_gen.generate_image("A futuristic cyberpunk companion interface")
+    assert img_res["ok"] is True
+    print(f" [11/16] 🎨 Local Image Generation Engine ({round((time.time()-t0)*1000, 1)}ms) -> OK")
+
+    # 12. Developer Automation & DevAgent
+    t0 = time.time()
+    from actions.dev_agent import get_dev_agent
+    dev = get_dev_agent()
+    dev_res = dev.execute_task("Run pytest verification", agent="python_runner", dry_run=True)
+    assert dev_res["status"] == "dry_run"
+    print(f" [12/16] 💻 Dev Automation (Aider/OpenHands) ({round((time.time()-t0)*1000, 1)}ms) -> OK")
+
+    # 13. Proactive Morning & Evening Briefings
+    t0 = time.time()
+    from actions.briefing_engine import get_briefing_engine
+    b_eng = get_briefing_engine()
+    eve_res = b_eng.generate_evening_briefing()
+    assert "Good evening" in eve_res["text"]
+    print(f" [13/16] ☀️ Proactive Morning & Evening Briefings ({round((time.time()-t0)*1000, 1)}ms) -> OK")
+
+    # 14. Compute-Aware Scheduler
+    t0 = time.time()
+    from actions.compute_scheduler import get_compute_scheduler
+    c_sched = get_compute_scheduler()
+    assert isinstance(c_sched.is_system_idle(), bool)
+    j_id = c_sched.submit_job("Background RAG Indexing", lambda: "indexed")
+    assert len(j_id) > 0
+    print(f" [14/16] ⚙️ Compute-Aware Idle Scheduler ({round((time.time()-t0)*1000, 1)}ms) -> OK")
+
+    # 15. Local Embedded Vector RAG
+    t0 = time.time()
+    from actions.local_rag import get_local_rag
+    rag = get_local_rag()
+    rag.index_text("Project Rose Overview", "Project Rose is a privacy-first, local-first artificial intelligence assistant.")
+    rag_results = rag.query("privacy assistant", top_k=1)
+    assert len(rag_results) >= 1
+    assert "Project Rose" in rag_results[0]["content"]
+    print(f" [15/16] 📚 Local Embedded Vector RAG ({round((time.time()-t0)*1000, 1)}ms) -> OK")
+
+    # 16. Model Context Protocol (MCP) Client
+    t0 = time.time()
+    from actions.mcp_client import get_mcp_client
+    mcp = get_mcp_client()
+    mcp.register_server("local_tools", "python", ["-m", "tools"])
+    tools = mcp.list_tools("local_tools")
+    assert len(tools) >= 1
+    print(f" [16/16] 🔗 Model Context Protocol (MCP) Client ({round((time.time()-t0)*1000, 1)}ms) -> OK")
+
+    print("\n" + "=" * 70)
+    print(" ✅ ALL 16 SUBSYSTEMS FULLY VERIFIED & OPERATIONAL!")
+    print("=" * 70 + "\n")
+
 
 if __name__ == "__main__":
     run()

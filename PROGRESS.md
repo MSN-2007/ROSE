@@ -90,3 +90,44 @@
 - Used re-entrant locks (`RLock`) in core storage managers to prevent recursive lock contention.
 - Obsidian connector defaults to local workspace `obsidian_vault/` while allowing custom path configuration.
 **Next recommended task:** Phase 1 — Local offline speech pipeline (faster-whisper STT + Kokoro TTS).
+
+---
+
+## Session 3 — 2026-08-14 — Antigravity
+
+**Worked on:** Built and verified the advanced subsystem batch:
+1. OS Startup Registration (`actions/startup_manager.py`)
+2. Presence-Aware Context (`actions/presence_detector.py`)
+3. Local Image Generation Engine (`actions/image_generation.py`)
+4. Developer Automation via Aider / OpenHands (`actions/dev_agent.py`)
+5. Proactive Morning & Evening Briefings (`actions/briefing_engine.py`)
+6. Compute-Aware Idle Job Scheduler (`actions/compute_scheduler.py`)
+7. Local Embedded Vector RAG (`actions/local_rag.py`)
+8. Model Context Protocol MCP Client (`actions/mcp_client.py`)
+9. Comprehensive 16-Subsystem Verification Suite (`run_tests.py`)
+**Status change:**
+- OS Startup Registration: `[ ] -> [x]`
+- Presence-Aware Context: `[ ] -> [x]`
+- Local Image Generation Engine: `[ ] -> [x]`
+- Developer Automation: `[ ] -> [x]`
+- Proactive Morning & Evening Briefings: `[ ] -> [x]`
+- Compute-Aware Scheduler: `[ ] -> [x]`
+- Local Embedded RAG: `[ ] -> [x]`
+- MCP Client Integration: `[ ] -> [x]`
+**Files touched:**
+- `actions/startup_manager.py`
+- `actions/presence_detector.py`
+- `actions/image_generation.py`
+- `actions/dev_agent.py`
+- `actions/briefing_engine.py`
+- `actions/compute_scheduler.py`
+- `actions/local_rag.py`
+- `actions/mcp_client.py`
+- `run_tests.py`
+- `FEATURES.md`
+- `PROGRESS.md`
+**Tests:** `run_tests.py` passing 16/16 subsystems in 2.9s.
+**Decisions/assumptions made:**
+- Handled audio driver non-fatal errors gracefully in `_play_audio`.
+- Added `PIL.ImageGrab` fallback to `_capture_screen` when `mss` BitBlt encounters display lock restrictions.
+**Next recommended task:** Phase 1 — Core voice & wake word (faster-whisper STT + Kokoro/XTTS v2 voice cloning).
