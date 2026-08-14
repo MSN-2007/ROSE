@@ -1,0 +1,200 @@
+"""
+skills/manager.py — ROSE Skill Manager
+
+Manages installable skills: catalog discovery, enable/disable, execution.
+Skills are Python modules in skills/catalog/ with a standard interface:
+
+  SKILL_META = {
+      "name": "arxiv_search",
+      "description": "Search and summarize arXiv academic papers",
+      "version": "1.0.0",
+      "author": "ROSE",
+      "tags": ["research", "academic"],
+  }
+
+  def run(query: str, **kwargs) -> str:
+      ...
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+import traceback
+from datetime import datetime
+from pathlib import Path
+from threading import Lock
+from typing import Any
+
+_BASE_DIR  = Path(__file__).resolve().parent
+_CATALOG   = _BASE_DIR / "catalog"
+_STATE_FILE = _BASE_DIR / "skills_state.json"   # enabled/disabled per skill
+_lock      = Lock()
+
+
+def _load_state() -> dict:
+    if not _STATE_FILE.exists():
+        return {}
+    try:
+        return json.loads(_STATE_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def _save_state(state: dict) -> None:
+    _STATE_FILE.write_text(json.dumps(state, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def _load_module(path: Path):
+    """Dynamically load a skill module from a file path."""
+    spec = importlib.util.spec_from_file_location(path.stem, path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Cannot load skill from {path}")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[f"rose_skill_{path.stem}"] = mod
+    spec.loader.exec_module(mod)  # type: ignore[union-attr]
+    return mod
+
+
+class SkillManager:
+    """Singleton-style manager. Use SkillManager() anywhere — state is file-backed."""
+
+    def __init__(self) -> None:
+        _CATALOG.mkdir(parents=True, exist_ok=True)
+
+    # ── Discovery ─────────────────────────────────────────────────────────────
+
+    def list_skills(self) -> list[dict]:
+        """Return metadata for all catalog skills, including enabled status."""
+        state = _load_state()
+        skills: list[dict] = []
+        for py in sorted(_CATALOG.glob("*.py")):
+            if py.name.startswith("_"):
+                continue
+            try:
+                mod = _load_module(py)
+                meta: dict = getattr(mod, "SKILL_META", {})
+                name = meta.get("name", py.stem)
+                skills.append({
+                    "id":          py.stem,
+                    "name":        name,
+                    "description": meta.get("description", "No description"),
+                    "version":     meta.get("version", "1.0.0"),
+                    "author":      meta.get("author", "Unknown"),
+                    "tags":        meta.get("tags", []),
+                    "enabled":     state.get(py.stem, True),
+                    "file":        str(py),
+                })
+            except Exception as e:
+                skills.append({
+                    "id":          py.stem,
+                    "name":        py.stem,
+                    "description": f"Error loading skill: {e}",
+                    "enabled":     False,
+                    "error":       True,
+                })
+        return skills
+
+    def get_skill(self, skill_id: str) -> dict | None:
+        for s in self.list_skills():
+            if s["id"] == skill_id:
+                return s
+        return None
+
+    # ── Enable / Disable ──────────────────────────────────────────────────────
+
+    def enable_skill(self, skill_id: str) -> str:
+        with _lock:
+            state = _load_state()
+            state[skill_id] = True
+            _save_state(state)
+        return f"Skill '{skill_id}' enabled."
+
+    def disable_skill(self, skill_id: str) -> str:
+        with _lock:
+            state = _load_state()
+            state[skill_id] = False
+            _save_state(state)
+        return f"Skill '{skill_id}' disabled."
+
+    # ── Install ───────────────────────────────────────────────────────────────
+
+    def install_skill(self, source: str, name: str | None = None) -> str:
+        """
+        Install a skill from a URL or local file path.
+        source: URL (https://...) or local path to a .py file
+        """
+        import shutil
+        import urllib.request
+
+        try:
+            if source.startswith("http://") or source.startswith("https://"):
+                fname = (name or Path(source).stem).replace(" ", "_") + ".py"
+                dest  = _CATALOG / fname
+                urllib.request.urlretrieve(source, dest)
+                return f"Skill installed from URL → {fname}"
+            else:
+                src = Path(source)
+                if not src.exists():
+                    return f"File not found: {source}"
+                fname = (name or src.stem).replace(" ", "_") + ".py"
+                shutil.copy2(src, _CATALOG / fname)
+                return f"Skill installed from file → {fname}"
+        except Exception as e:
+            return f"Failed to install skill: {e}"
+
+    def delete_skill(self, skill_id: str) -> str:
+        target = _CATALOG / f"{skill_id}.py"
+        if target.exists():
+            target.unlink()
+            with _lock:
+                state = _load_state()
+                state.pop(skill_id, None)
+                _save_state(state)
+            return f"Skill '{skill_id}' deleted."
+        return f"Skill '{skill_id}' not found."
+
+    # ── Execute ───────────────────────────────────────────────────────────────
+
+    def execute_skill(self, skill_id: str, **kwargs: Any) -> str:
+        """Run a skill's `run()` function. Returns result string."""
+        state = _load_state()
+        if not state.get(skill_id, True):
+            return f"Skill '{skill_id}' is disabled."
+
+        path = _CATALOG / f"{skill_id}.py"
+        if not path.exists():
+            return f"Skill '{skill_id}' not found in catalog."
+
+        try:
+            mod = _load_module(path)
+            fn  = getattr(mod, "run", None)
+            if fn is None:
+                return f"Skill '{skill_id}' has no run() function."
+            result = fn(**kwargs)
+            return str(result)
+        except Exception:
+            return f"Skill '{skill_id}' error:\n{traceback.format_exc()}"
+
+
+# Global instance
+_manager = SkillManager()
+
+def list_skills() -> list[dict]:
+    return _manager.list_skills()
+
+def enable_skill(skill_id: str) -> str:
+    return _manager.enable_skill(skill_id)
+
+def disable_skill(skill_id: str) -> str:
+    return _manager.disable_skill(skill_id)
+
+def install_skill(source: str, name: str | None = None) -> str:
+    return _manager.install_skill(source, name)
+
+def delete_skill(skill_id: str) -> str:
+    return _manager.delete_skill(skill_id)
+
+def execute_skill(skill_id: str, **kwargs: Any) -> str:
+    return _manager.execute_skill(skill_id, **kwargs)
