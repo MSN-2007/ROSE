@@ -720,6 +720,187 @@ class DashboardServer:
                 return JSONResponse({"error": "Not found"}, status_code=404)
             return FileResponse(str(path), filename=safe)
 
+        # ── Skills API ────────────────────────────────────────────────────────
+        @app.get("/api/skills")
+        async def api_skills(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from skills.manager import list_skills
+            return JSONResponse({"skills": list_skills()})
+
+        @app.post("/api/skills/install")
+        async def api_skills_install(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            body = await req.json()
+            source = body.get("source", "").strip()
+            name = body.get("name", "").strip() or None
+            if not source:
+                return JSONResponse({"error": "Source URL/path required"}, status_code=400)
+            from skills.manager import install_skill
+            res = install_skill(source, name)
+            return JSONResponse({"ok": True, "message": res})
+
+        @app.post("/api/skills/toggle")
+        async def api_skills_toggle(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            body = await req.json()
+            skill_id = body.get("id", "").strip()
+            enabled = bool(body.get("enabled", True))
+            from skills.manager import enable_skill, disable_skill
+            res = enable_skill(skill_id) if enabled else disable_skill(skill_id)
+            return JSONResponse({"ok": True, "message": res})
+
+        @app.post("/api/skills/execute")
+        async def api_skills_execute(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            body = await req.json()
+            skill_id = body.get("id", "").strip()
+            params = body.get("params", {})
+            from skills.manager import execute_skill
+            res = execute_skill(skill_id, **params)
+            return JSONResponse({"ok": True, "result": res})
+
+        # ── Scheduler API ─────────────────────────────────────────────────────
+        @app.get("/api/scheduler/tasks")
+        async def api_scheduler_tasks(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from actions.task_scheduler import get_scheduler
+            return JSONResponse({"tasks": get_scheduler().list_tasks()})
+
+        @app.post("/api/scheduler/tasks")
+        async def api_scheduler_add(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            body = await req.json()
+            prompt = body.get("prompt", "").strip()
+            stype = body.get("schedule_type", "interval")
+            sval = str(body.get("schedule_value", "3600"))
+            if not prompt:
+                return JSONResponse({"error": "Prompt required"}, status_code=400)
+            from actions.task_scheduler import get_scheduler
+            task = get_scheduler().add_task(prompt, stype, sval)
+            return JSONResponse({"ok": True, "task": task})
+
+        @app.delete("/api/scheduler/tasks/{task_id}")
+        async def api_scheduler_delete(task_id: str, req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from actions.task_scheduler import get_scheduler
+            ok = get_scheduler().remove_task(task_id)
+            return JSONResponse({"ok": ok})
+
+        # ── Connectors API ────────────────────────────────────────────────────
+        @app.get("/api/connectors")
+        async def api_connectors(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from connectors.connector_manager import get_connector_manager
+            return JSONResponse({"connectors": get_connector_manager().list_connectors()})
+
+        @app.post("/api/connectors/{connector_id}/config")
+        async def api_connector_config(connector_id: str, req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            body = await req.json()
+            from connectors.connector_manager import get_connector_manager
+            res = get_connector_manager().configure_connector(connector_id, body)
+            return JSONResponse(res)
+
+        @app.post("/api/connectors/{connector_id}/disconnect")
+        async def api_connector_disconnect(connector_id: str, req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from connectors.connector_manager import get_connector_manager
+            res = get_connector_manager().disconnect_connector(connector_id)
+            return JSONResponse(res)
+
+        # ── Security Broker API ───────────────────────────────────────────────
+        @app.get("/api/security/audit")
+        async def api_security_audit(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from actions.security_broker import get_security_broker
+            return JSONResponse({"log": get_security_broker().get_audit_log(50)})
+
+        @app.get("/api/security/pending")
+        async def api_security_pending(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from actions.security_broker import get_security_broker
+            return JSONResponse({"pending": get_security_broker().get_pending_approvals()})
+
+        @app.post("/api/security/approve")
+        async def api_security_approve(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            body = await req.json()
+            action_id = body.get("action_id", "").strip()
+            from actions.security_broker import get_security_broker
+            res = get_security_broker().approve_action(action_id, approver="dashboard_ui")
+            return JSONResponse(res)
+
+        @app.post("/api/security/reject")
+        async def api_security_reject(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            body = await req.json()
+            action_id = body.get("action_id", "").strip()
+            from actions.security_broker import get_security_broker
+            res = get_security_broker().reject_action(action_id, rejector="dashboard_ui")
+            return JSONResponse(res)
+
+        # ── Memory API ────────────────────────────────────────────────────────
+        @app.get("/api/memory")
+        async def api_memory_get(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from memory.memory_manager import load_memory
+            return JSONResponse({"memory": load_memory()})
+
+        @app.post("/api/memory")
+        async def api_memory_update(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            body = await req.json()
+            from memory.memory_manager import update_memory
+            res = update_memory(body)
+            return JSONResponse({"ok": True, "memory": res})
+
+        # ── Settings API ──────────────────────────────────────────────────────
+        @app.get("/api/settings")
+        async def api_settings_get(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from memory.config_manager import load_api_keys, get_assistant_name, get_user_name
+            cfg = load_api_keys()
+            return JSONResponse({
+                "assistant_name": get_assistant_name(),
+                "user_name": get_user_name(),
+                "os_system": cfg.get("os_system", "windows"),
+                "morning_brief_enabled": cfg.get("morning_brief_enabled", True),
+                "ip": self._ip,
+                "port": PORT,
+            })
+
+        @app.post("/api/settings")
+        async def api_settings_post(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            body = await req.json()
+            from memory.config_manager import save_assistant_config, save_brief_enabled
+            if "assistant_name" in body or "user_name" in body:
+                save_assistant_config(
+                    body.get("assistant_name", "ROSE"),
+                    body.get("user_name", "")
+                )
+            if "morning_brief_enabled" in body:
+                save_brief_enabled(bool(body["morning_brief_enabled"]))
+            return JSONResponse({"ok": True})
+
         @app.websocket("/ws")
         async def ws_ep(websocket: WebSocket, token: str = ""):
             tok = token.strip()
