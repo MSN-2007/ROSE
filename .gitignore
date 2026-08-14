@@ -1,0 +1,24 @@
+# Python & Environments
+.venv/
+env/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Local Secrets & Credentials (per STANDARDS.md)
+config/api_keys.json
+config/certs/
+
+# Local Runtime Memory & Storage
+memory/*.json
+!memory/.gitkeep
+obsidian_vault/
+uploads/
+
+# OS / IDE
+.vscode/
+.idea/
+*.DS_Store
+Thumbs.db
