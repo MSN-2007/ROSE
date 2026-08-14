@@ -100,3 +100,14 @@ _dev_agent_instance = DevAgent()
 
 def get_dev_agent() -> DevAgent:
     return _dev_agent_instance
+
+
+def dev_agent(parameters: dict, player=None, session_memory=None) -> str:
+    """Tool function wrapper for dispatch in main.py"""
+    instruction = parameters.get("instruction", "")
+    target_files = parameters.get("target_files", [])
+    agent = parameters.get("agent", "aider")
+    dry_run = parameters.get("dry_run", False)
+
+    res = get_dev_agent().execute_task(instruction, target_files, agent, dry_run)
+    return str(res)
