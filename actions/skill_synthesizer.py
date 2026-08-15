@@ -47,27 +47,42 @@ class SkillSynthesizer:
     def __init__(self) -> None:
         CATALOG_DIR.mkdir(parents=True, exist_ok=True)
 
-    def knows_task(self, query: str) -> tuple[bool, Optional[str]]:
+    def classify_knowledge(self, query: str) -> tuple[str, Optional[dict]]:
         """
-        Check if ROSE already has an existing skill or tool that covers the requested task.
-        Returns (knows: bool, skill_or_tool_name: Optional[str]).
+        Classifies task query into the Three Kinds of Knowledge:
+        - "KNOWN": ROSE has a verified built-in skill/tool.
+        - "LEARNED": ROSE researched, synthesized, and sandbox-verified a new skill.
+        - "UNKNOWN": ROSE has not yet learned how to perform it.
+
+        Returns (knowledge_state: "KNOWN" | "LEARNED" | "UNKNOWN", skill_info: Optional[dict]).
         """
         from skills.manager import list_skills
         q_lower = query.lower()
+        q_words = set(re.findall(r"\w+", q_lower))
 
-        # Check existing catalog skills
         for s in list_skills():
             name = s.get("name", "").lower()
             desc = s.get("description", "").lower()
             tags = [t.lower() for t in s.get("tags", [])]
-            if name in q_lower or any(t in q_lower for t in tags if len(t) > 3):
-                return True, s.get("id")
-            # Word overlap match
-            q_words = set(re.findall(r"\w+", q_lower))
             desc_words = set(re.findall(r"\w+", desc))
-            if len(q_words & desc_words) >= 3:
-                return True, s.get("id")
 
+            is_match = (
+                name in q_lower
+                or any(t in q_lower for t in tags if len(t) > 3)
+                or len(q_words & desc_words) >= 3
+            )
+
+            if is_match:
+                k_type = s.get("knowledge_type", "KNOWN")
+                return k_type, s
+
+        return "UNKNOWN", None
+
+    def knows_task(self, query: str) -> tuple[bool, Optional[str]]:
+        """Backwards-compatible helper: returns (knows: bool, skill_id: Optional[str])."""
+        k_type, s = self.classify_knowledge(query)
+        if k_type in ("KNOWN", "LEARNED") and s:
+            return True, s.get("id")
         return False, None
 
     def research_task(self, task_description: str) -> str:

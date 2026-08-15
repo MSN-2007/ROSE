@@ -99,13 +99,16 @@ class SkillManager:
                 is_hw_supported = len(missing_hw) == 0
 
                 supported = is_platform_supported and is_hw_supported
+                author = meta.get("author", "ROSE")
+                knowledge_type = "LEARNED" if ("Synthesizer" in author or meta.get("learned", False)) else "KNOWN"
 
                 skills.append({
                     "id":                   py.stem,
                     "name":                 name,
                     "description":          meta.get("description", "No description"),
                     "version":              meta.get("version", "1.0.0"),
-                    "author":               meta.get("author", "Unknown"),
+                    "author":               author,
+                    "knowledge_type":       knowledge_type,
                     "tags":                 meta.get("tags", []),
                     "tier":                 meta.get("tier", 0),
                     "platform_req":         platform_req,
