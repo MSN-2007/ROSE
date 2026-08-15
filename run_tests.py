@@ -201,10 +201,36 @@ def run(**kwargs): return 'pong_isolated'
 """
     sb_res = sb_ws.run_isolated_python(sample_code, timeout_sec=10)
     assert sb_res.ok is True and "pong_isolated" in sb_res.stdout
-    print(f" [20/20] 📦 Isolated Sandbox Workspace ({round((time.time()-t0)*1000, 1)}ms) -> OK")
+    print(f" [20/21] 📦 Isolated Sandbox Workspace ({round((time.time()-t0)*1000, 1)}ms) -> OK")
+
+    # 21. Semantic Intent Interpreter & Capability Router
+    t0 = time.time()
+    from core.capability_router import get_capability_router
+    router = get_capability_router()
+
+    # Test semantic parsing across object-and-action concepts & multilingual phrases
+    r1 = router.interpret("Start Brave")
+    assert r1.intent == "launch" and r1.target_type == "application" and "brave" in r1.target.lower()
+
+    r2 = router.interpret("Open the MSN folder")
+    assert r2.intent == "open" and r2.target_type == "folder" and "msn" in r2.target.lower()
+
+    r3 = router.interpret("Show what's inside MSN")
+    assert r3.intent == "list" and r3.target_type == "folder"
+
+    r4 = router.interpret("Set sound to 100%")
+    assert r4.intent == "set" and r4.target_type == "system_volume" and r4.params.get("value") == 100
+
+    r5 = router.interpret("Set the current tab volume to 50%")
+    assert r5.intent == "set" and r5.target_type == "browser_tab_volume" and r5.params.get("value") == 50
+
+    r6 = router.interpret("Chrome kholo")
+    assert r6.intent == "launch" and r6.target_type == "application" and "chrome" in r6.target.lower()
+
+    print(f" [21/21] 🧭 Semantic Interpreter & Multilingual Capability Router ({round((time.time()-t0)*1000, 1)}ms) -> OK")
 
     print("\n" + "=" * 70)
-    print(" ✅ ALL 20 SUBSYSTEMS FULLY VERIFIED & OPERATIONAL!")
+    print(" ✅ ALL 21 SUBSYSTEMS FULLY VERIFIED & OPERATIONAL!")
     print("=" * 70 + "\n")
 
 
