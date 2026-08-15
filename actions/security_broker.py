@@ -31,9 +31,11 @@ class ActionLogEntry:
     tier: int  # 0, 1, 2, 3
     description: str
     parameters: dict[str, Any]
-    status: str  # "executed" | "pending" | "approved" | "rejected"
+    status: str  # "executed" | "pending" | "approved" | "rejected" | "staged"
     timestamp: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     confirmed_by: str | None = None
+    preview: dict[str, Any] | None = None  # Interactive Preview payload for Web HUD
+    spoken_summary: str | None = None      # Natural voice synopsis for audio review
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -237,6 +239,10 @@ class SecurityBroker:
                 logger.error(f"Error executing {tool_name}: {e}")
                 return {"status": "error", "error": str(e)}
 
+        # Generate interactive preview payload
+        preview = self.generate_preview(tool_name, parameters, description)
+        spoken_summary = preview.get("spoken_summary") or f"I have prepared {description}. Please review and approve."
+
         # Tier 2 & 3 require explicit confirmation
         entry = ActionLogEntry(
             id=action_id,
@@ -245,6 +251,8 @@ class SecurityBroker:
             description=description,
             parameters=parameters,
             status="pending",
+            preview=preview,
+            spoken_summary=spoken_summary,
         )
         self._pending_approvals[action_id] = entry
         self._append_log(entry)
@@ -252,7 +260,130 @@ class SecurityBroker:
             "status": "pending_approval",
             "action_id": action_id,
             "tier": tier,
+            "preview": preview,
+            "spoken_summary": spoken_summary,
             "message": f"Action requires Tier {tier} user confirmation: {description}",
+        }
+
+    def generate_preview(
+        self,
+        tool_name: str,
+        parameters: dict[str, Any],
+        description: str = "",
+    ) -> dict[str, Any]:
+        """Synthesizes structured Interactive Preview metadata for Web HUD and voice review."""
+        params = parameters or {}
+        action = str(params.get("action", "")).lower().strip()
+
+        # 1. Email / Messaging Preview
+        if tool_name in ("send_message", "email_draft"):
+            receiver = params.get("receiver") or params.get("to") or "Unknown"
+            platform = params.get("platform") or "Email"
+            msg = params.get("message_text") or params.get("body") or ""
+            return {
+                "type": "email_draft",
+                "title": f"Message to {receiver} ({platform})",
+                "recipient": receiver,
+                "platform": platform,
+                "subject": params.get("subject", "No subject"),
+                "body": msg,
+                "spoken_summary": f"I've drafted a message to {receiver} on {platform}. I have staged it on your dashboard for review.",
+            }
+
+        # 2. Browser Form / Web Automation Preview
+        if tool_name == "browser_control" or "form" in action:
+            url = params.get("url") or "Current Web Page"
+            fields = {k: v for k, v in params.items() if k not in ("action", "browser")}
+            return {
+                "type": "browser_form",
+                "title": f"Browser Staging on {url[:40]}",
+                "url": url,
+                "action": action or "form_submit",
+                "fields": fields,
+                "spoken_summary": f"I have filled the form fields on {url}. Ready for your review before final submission.",
+            }
+
+        # 3. Code Diff / Git PR Preview
+        if tool_name in ("dev_agent", "code_helper", "github_manager"):
+            files = params.get("files") or [params.get("file_path") or params.get("output_path") or "source"]
+            desc = params.get("description") or description
+            diff = params.get("diff") or params.get("code") or f"// Staged modifications for: {desc}"
+            return {
+                "type": "git_diff",
+                "title": f"Code Staging: {desc[:45]}",
+                "files": files if isinstance(files, list) else [files],
+                "diff": diff,
+                "spoken_summary": f"I've prepared the code modifications for {desc[:35]}. The unified diff is ready for review on your dashboard.",
+            }
+
+        # 4. Shopping / Cart Checkout Preview
+        if tool_name in ("purchase_item", "payment_action"):
+            item = params.get("item") or params.get("product") or "Item"
+            amount = params.get("amount") or params.get("price") or "$0.00"
+            return {
+                "type": "cart_checkout",
+                "title": f"Purchase Authorization: {item}",
+                "item": item,
+                "amount": str(amount),
+                "otp_required": True,
+                "spoken_summary": f"I've prepared the checkout for {item} totaling {amount}. This requires your explicit OTP confirmation to commit.",
+            }
+
+        # 5. File Deletion / Destructive Storage Preview
+        if tool_name == "file_controller" and action in ("delete", "move"):
+            path = params.get("path") or "File"
+            return {
+                "type": "file_deletion",
+                "title": f"File System Modification: {action.upper()} {path}",
+                "path": path,
+                "action": action,
+                "spoken_summary": f"I have staged the {action} of {path}. Please confirm to commit this change.",
+            }
+
+        # Generic System Command Preview
+        return {
+            "type": "system_command",
+            "title": f"System Command: {tool_name}",
+            "description": description or f"Execute {tool_name}({parameters})",
+            "parameters": parameters,
+            "spoken_summary": f"I have staged the action {tool_name}. Please confirm to execute.",
+        }
+
+    def stage_action(
+        self,
+        tool_name: str,
+        preview_type: str,
+        preview_data: dict[str, Any],
+        description: str,
+        parameters: dict[str, Any] | None = None,
+        execute_fn: Callable[[], Any] | None = None,
+    ) -> dict[str, Any]:
+        """
+        Explicitly stage an action into Phase 2 (PREPARE) for interactive user review.
+        """
+        action_id = str(uuid.uuid4())[:8]
+        tier = self.classify_tier(tool_name, parameters)
+        preview_data["type"] = preview_type
+        spoken_summary = preview_data.get("spoken_summary") or f"I've staged {description} on your dashboard."
+
+        entry = ActionLogEntry(
+            id=action_id,
+            tool_name=tool_name,
+            tier=tier,
+            description=description,
+            parameters=parameters or {},
+            status="pending",
+            preview=preview_data,
+            spoken_summary=spoken_summary,
+        )
+        self._pending_approvals[action_id] = entry
+        self._append_log(entry)
+        return {
+            "ok": True,
+            "action_id": action_id,
+            "tier": tier,
+            "preview": preview_data,
+            "spoken_summary": spoken_summary,
         }
 
     def approve_action(self, action_id: str, approver: str = "user_ui") -> dict[str, Any]:

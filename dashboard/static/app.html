@@ -622,16 +622,62 @@
 
         if (pendData.pending && pendData.pending.length > 0) {
           const pBox = document.createElement('div');
-          pBox.style = 'background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.3);border-radius:12px;padding:12px;margin-bottom:12px;';
-          pBox.innerHTML = '<div style="font-size:12px;font-weight:700;color:var(--amber);margin-bottom:8px;">⚠️ Pending Confirmation Required</div>';
+          pBox.style = 'background:rgba(245,158,11,0.08);border:1px solid rgba(245,158,11,0.35);border-radius:14px;padding:14px;margin-bottom:14px;';
+          pBox.innerHTML = '<div style="font-size:12px;font-weight:700;letter-spacing:1px;color:var(--amber);margin-bottom:10px;text-transform:uppercase;">⚡ Phase 2: Staged Interactive Previews (' + pendData.pending.length + ')</div>';
+          
           pendData.pending.forEach(p => {
-            pBox.innerHTML += `
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px;">
-                <div style="font-size:12px;"><span class="tier-badge tier-${p.tier}">Tier ${p.tier}</span> <strong>${p.tool_name}</strong>: ${p.description}</div>
-                <div style="display:flex;gap:6px;">
-                  <button class="btn btn-send" style="padding:4px 9px;font-size:10px;" onclick="approveAction('${p.id}')">Approve</button>
-                  <button class="btn" style="padding:4px 9px;font-size:10px;background:rgba(239,68,68,0.2);color:#f87171;" onclick="rejectAction('${p.id}')">Reject</button>
+            const prev = p.preview || {};
+            let prevHtml = '';
+
+            if (prev.type === 'git_diff') {
+              prevHtml = `
+                <div style="margin-top:8px;background:#05070c;border:1px solid rgba(255,255,255,0.08);border-radius:8px;padding:10px;font-family:monospace;font-size:11px;color:#a5b4fc;white-space:pre-wrap;max-height:160px;overflow-y:auto;">
+                  <div style="color:var(--muted);margin-bottom:4px;">Files: ${(prev.files || []).join(', ')}</div>
+                  <div style="color:#4ade80;">${esc(prev.diff || '')}</div>
                 </div>
+              `;
+            } else if (prev.type === 'email_draft') {
+              prevHtml = `
+                <div style="margin-top:8px;background:#05070c;border:1px solid rgba(255,255,255,0.08);border-radius:8px;padding:10px;font-size:12px;">
+                  <div style="color:var(--cyan);font-weight:600;">To: ${esc(prev.recipient || '')} <span style="color:var(--muted);font-size:10px;">(${prev.platform})</span></div>
+                  <div style="color:var(--text);margin-top:2px;">Subject: <strong>${esc(prev.subject || '')}</strong></div>
+                  <div style="margin-top:6px;padding:8px;background:rgba(255,255,255,0.03);border-radius:6px;color:#cbd5e1;font-size:11px;white-space:pre-wrap;">${esc(prev.body || '')}</div>
+                </div>
+              `;
+            } else if (prev.type === 'browser_form') {
+              let rows = Object.entries(prev.fields || {}).map(([k,v]) => `<tr><td style="color:var(--muted);padding:2px 8px 2px 0;">${esc(k)}:</td><td style="color:#38bdf8;font-family:monospace;">${esc(String(v))}</td></tr>`).join('');
+              prevHtml = `
+                <div style="margin-top:8px;background:#05070c;border:1px solid rgba(255,255,255,0.08);border-radius:8px;padding:10px;font-size:11px;">
+                  <div style="color:var(--accent);font-weight:600;margin-bottom:4px;">Target URL: <span style="font-family:monospace;color:#94a3b8;">${esc(prev.url || '')}</span></div>
+                  <table style="width:100%;font-size:11px;">${rows}</table>
+                </div>
+              `;
+            } else if (prev.type === 'cart_checkout') {
+              prevHtml = `
+                <div style="margin-top:8px;background:rgba(239,68,68,0.06);border:1px solid rgba(239,68,68,0.25);border-radius:8px;padding:10px;font-size:12px;">
+                  <div style="display:flex;justify-content:space-between;color:var(--red);font-weight:700;">
+                    <span>Item: ${esc(prev.item || '')}</span>
+                    <span>Total: ${esc(prev.amount || '$0.00')}</span>
+                  </div>
+                  <div style="margin-top:6px;font-size:10px;color:var(--muted);">⚠️ Tier 3 action — Requires explicit confirmation & OTP verification</div>
+                </div>
+              `;
+            }
+
+            pBox.innerHTML += `
+              <div style="background:rgba(0,0,0,0.3);border:1px solid rgba(255,255,255,0.07);border-radius:10px;padding:12px;margin-top:10px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;">
+                  <div style="font-size:12px;">
+                    <span class="tier-badge tier-${p.tier}">Tier ${p.tier}</span> 
+                    <strong style="color:var(--text);">${p.tool_name}</strong>: ${esc(p.description)}
+                  </div>
+                  <div style="display:flex;gap:6px;">
+                    <button class="btn btn-send" style="padding:5px 12px;font-size:10px;background:var(--green);color:#000;" onclick="approveAction('${p.id}')">Approve & Commit</button>
+                    <button class="btn" style="padding:5px 10px;font-size:10px;background:rgba(239,68,68,0.2);color:#f87171;" onclick="rejectAction('${p.id}')">Reject / Discard</button>
+                  </div>
+                </div>
+                ${prevHtml}
+                ${p.spoken_summary ? `<div style="margin-top:6px;font-size:10px;color:var(--muted);font-style:italic;">🔊 ROSE: "${esc(p.spoken_summary)}"</div>` : ''}
               </div>
             `;
           });
