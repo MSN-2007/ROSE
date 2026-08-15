@@ -397,8 +397,8 @@ class DashboardServer:
 
     @staticmethod
     def _ssl_enabled() -> bool:
-        certs = BASE_DIR / "config" / "certs"
-        return (certs / "jarvis.key").exists() and (certs / "jarvis.crt").exists()
+        # Default to plain HTTP so http://localhost:8000 connects cleanly without certificate rejection
+        return False
 
     def get_url(self) -> str:
         proto = "https" if self._ssl_enabled() else "http"
