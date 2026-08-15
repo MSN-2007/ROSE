@@ -1,5 +1,6 @@
 import os
 import shutil
+import subprocess
 import platform
 from pathlib import Path
 from datetime import datetime
@@ -467,6 +468,30 @@ def get_file_info(path: str, name: str = "") -> str:
     except Exception as e:
         return f"Could not get file info: {e}"
 
+def open_folder(path: str) -> str:
+    """Open a folder in the operating system's file manager."""
+    try:
+        target = _resolve_path(path)
+
+        if not target.exists():
+            return f"Folder not found: {target}"
+
+        if not target.is_dir():
+            return f"Not a folder: {target}"
+
+        if _OS == "Windows":
+            subprocess.Popen(["explorer", str(target)])
+        elif _OS == "Darwin":
+            subprocess.Popen(["open", str(target)])
+        else:
+            subprocess.Popen(["xdg-open", str(target)])
+
+        return f"Opened folder: {target}"
+
+    except Exception as e:
+        return f"Could not open folder: {e}"
+
+
 def file_controller(
     parameters: dict = None,
     response=None,
@@ -484,6 +509,10 @@ def file_controller(
     try:
         if action == "list":
             return list_files(path)
+
+        elif action in ("open_folder", "open"):
+            target_path = f"{path}/{name}" if name else path
+            return open_folder(target_path)
 
         elif action == "create_file":
             return create_file(path, name=name, content=params.get("content", ""))
