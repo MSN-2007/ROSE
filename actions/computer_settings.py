@@ -165,6 +165,41 @@ def volume_set(value: int):
         )
         return
 
+
+def app_volume_set(app_name: str, value: int) -> str:
+    """Set volume for a specific application or active browser/tab session (0-100%)."""
+    value = max(0, min(100, int(value)))
+    if _OS != "Windows":
+        return f"App-level volume control is currently only supported on Windows (detected: {_OS})."
+
+    try:
+        from pycaw.pycaw import AudioUtilities
+        sessions = AudioUtilities.GetAllSessions()
+        matched = []
+
+        browser_exes = ("chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe")
+        target_lower = (app_name or "browser").lower().strip()
+        is_browser_target = any(k in target_lower for k in ("tab", "browser", "chrome", "edge", "firefox", "current", "active", "web"))
+
+        for s in sessions:
+            if not s.Process:
+                continue
+            pname = s.Process.name().lower()
+            if is_browser_target and pname in browser_exes:
+                s.SimpleAudioVolume.SetMasterVolume(value / 100.0, None)
+                matched.append(s.Process.name())
+            elif target_lower in pname or target_lower in (s.DisplayName or "").lower():
+                s.SimpleAudioVolume.SetMasterVolume(value / 100.0, None)
+                matched.append(s.Process.name())
+
+        if matched:
+            unique_apps = list(set(matched))
+            return f"Set volume for {', '.join(unique_apps)} to {value}%."
+        return f"No active audio session found for '{app_name}'. Master volume was left unchanged."
+
+    except Exception as e:
+        return f"Could not set app volume: {e}"
+
 def brightness_up():
     if _OS == "Darwin":
         subprocess.run(["osascript", "-e",
@@ -688,7 +723,7 @@ def _detect_action(description: str) -> dict:
     try:
         from google import genai as _genai
         _client = _genai.Client(api_key=_get_api_key())
-        resp = _client.models.generate_content(model="gemini-2.5-flash-lite", contents=prompt)
+        resp = _client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
         text = re.sub(r"```(?:json)?", "", resp.text).strip().rstrip("`").strip()
         return json.loads(text)
     except Exception as e:
@@ -718,27 +753,45 @@ def computer_settings(
     action = raw_action.lower().strip().replace(" ", "_").replace("-", "_")
     description_lower = description.lower()
 
+    # Check for App / Browser Tab Volume Control vs Master System Volume Control
+    if (
+        action in ("app_volume_set", "tab_volume_set", "browser_volume_set")
+        or any(k in action for k in ("tab_volume", "browser_volume", "app_volume"))
+        or (
+            ("volume" in action or "volume" in description_lower or "sound" in description_lower)
+            and any(w in description_lower or w in action for w in ("tab", "browser", "chrome", "edge", "firefox", "spotify", "active_app", "this_app"))
+        )
+    ):
+        action = "app_volume_set"
     # Normalize LLM-generated aliases.
-    if action in ("setvolume", "set_volume", "set_volume_to"):
+    elif (
+        action in ("setvolume", "set_volume", "set_volume_to", "setsound", "set_sound")
+        or action.startswith("set_volume")
+        or action.startswith("set_sound")
+        or ("volume" in action and "set" in action)
+        or ("sound" in action and "set" in action)
+    ):
         action = "volume_set"
-    elif action in ("setbrightness", "set_brightness", "set_brightness_to"):
+    elif action in ("setbrightness", "set_brightness", "set_brightness_to") or action.startswith("set_brightness"):
         action = "brightness_set"
-    elif action in ("volumeup", "increase_volume", "increasevolume", "volume_increase"):
+    elif action in ("volumeup", "increase_volume", "increasevolume", "volume_increase", "sound_up"):
         action = "volume_up"
-    elif action in ("volumedown", "decrease_volume", "decreasevolume", "volume_decrease"):
+    elif action in ("volumedown", "decrease_volume", "decreasevolume", "volume_decrease", "sound_down"):
         action = "volume_down"
     elif action in ("brightnessup", "increase_brightness", "increasebrightness", "brightness_increase"):
         action = "brightness_up"
     elif action in ("brightnessdown", "decrease_brightness", "decreasebrightness", "brightness_decrease"):
         action = "brightness_down"
-    elif action in ("mute", "unmute", "toggle_mute", "mute_volume"):
+    elif action in ("mute", "unmute", "toggle_mute", "mute_volume", "mute_sound"):
         action = "mute"
 
     # Handle generic "volume" or "brightness" or "set" actions using context & description
-    elif action in ("volume", "set"):
-        if "up" in description_lower or "increase" in description_lower or "raise" in description_lower:
+    elif action in ("volume", "sound", "set"):
+        if any(w in description_lower for w in ("tab", "browser", "chrome", "edge", "firefox", "spotify")):
+            action = "app_volume_set"
+        elif any(w in description_lower for w in ("up", "increase", "raise")):
             action = "volume_up"
-        elif "down" in description_lower or "decrease" in description_lower or "lower" in description_lower:
+        elif any(w in description_lower for w in ("down", "decrease", "lower")):
             action = "volume_down"
         elif "mute" in description_lower:
             action = "mute"
@@ -761,7 +814,7 @@ def computer_settings(
             action = "brightness_set"
 
     # Extract numeric percentage from value or description if needed for *_set actions
-    if action in ("volume_set", "brightness_set"):
+    if action in ("volume_set", "brightness_set", "app_volume_set"):
         if value is None or str(value).strip() == "" or not str(value).strip().replace(".", "").isdigit():
             num_match = re.search(r"(\d{1,3})\s*(?:%|percent)?", description_lower)
             if num_match:
@@ -783,6 +836,18 @@ def computer_settings(
                 f"This will {action} the computer. "
                 f"Please confirm by calling again with confirmed=yes."
             )
+
+    if action == "app_volume_set":
+        try:
+            target_app = str(params.get("app", "") or params.get("target", "")).strip()
+            if not target_app:
+                for app_candidate in ("chrome", "edge", "firefox", "spotify", "brave", "opera", "tab", "browser"):
+                    if app_candidate in description_lower:
+                        target_app = app_candidate
+                        break
+            return app_volume_set(target_app or "browser", int(value or 50))
+        except Exception as e:
+            return f"Could not set app volume: {e}"
 
     if action == "volume_set":
         try:
