@@ -96,29 +96,40 @@ def volume_mute():
 
 def volume_set(value: int):
     value = max(0, min(100, int(value)))
+
     if _OS == "Windows":
         try:
-            import math
-            from ctypes import cast, POINTER
-            from comtypes import CLSCTX_ALL
-            from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
-            devices   = AudioUtilities.GetSpeakers()
-            interface = devices.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
-            vol       = cast(interface, POINTER(IAudioEndpointVolume))
-            vol_db    = -65.25 if value == 0 else max(-65.25, 20 * math.log10(value / 100))
-            vol.SetMasterVolumeLevel(vol_db, None)
+            from pycaw.pycaw import AudioUtilities
+
+            device = AudioUtilities.GetSpeakers()
+            if hasattr(device, "volume_percent"):
+                device.volume_percent = value
+            elif hasattr(device, "EndpointVolume"):
+                device.EndpointVolume.SetMasterVolumeLevelScalar(value / 100.0, None)
+            else:
+                raise AttributeError("AudioDevice has neither volume_percent nor EndpointVolume")
+
+            print(f"[Settings] Windows volume set to {value}%")
             return
+
         except Exception as e:
-            print(f"[Settings] pycaw failed, using keypress fallback: {e}")
-            pyautogui.press("volumemute")
-            pyautogui.press("volumemute")
+            print(f"[Settings] Windows volume control failed: {e}")
+            raise
+
     elif _OS == "Darwin":
-        subprocess.run(["osascript", "-e", f"set volume output volume {value}"],
-            capture_output=True)
+        subprocess.run(
+            ["osascript", "-e", f"set volume output volume {value}"],
+            capture_output=True,
+            check=False,
+        )
         return
+
     else:
-        subprocess.run(["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{value}%"],
-            capture_output=True)
+        subprocess.run(
+            ["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{value}%"],
+            capture_output=True,
+            check=False,
+        )
         return
 
 def brightness_up():

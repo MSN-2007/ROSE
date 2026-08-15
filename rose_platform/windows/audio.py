@@ -6,11 +6,15 @@ from __future__ import annotations
 
 
 def _get_volume_interface():
-    """Lazy-import pycaw; returns the default audio endpoint."""
-    from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
+    """Lazy-import pycaw; returns the default audio endpoint volume interface."""
+    from pycaw.pycaw import AudioUtilities
+    device = AudioUtilities.GetSpeakers()
+    if hasattr(device, "EndpointVolume"):
+        return device.EndpointVolume
+    # Fallback for legacy pycaw
+    from pycaw.pycaw import IAudioEndpointVolume
     from comtypes import CLSCTX_ALL
-    devices = AudioUtilities.GetSpeakers()
-    interface = devices.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
+    interface = device.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
     return interface.QueryInterface(IAudioEndpointVolume)
 
 
