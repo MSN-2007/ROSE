@@ -18,25 +18,49 @@ def _get_api_key() -> str:
         return json.load(f)["gemini_api_key"]
 
 
-def _gemini_search(query: str) -> str:
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
+
+_executor = ThreadPoolExecutor(max_workers=2)
+
+def _gemini_search(query: str, timeout: float = 20.0) -> str:
     from google import genai
 
-    client   = genai.Client(api_key=_get_api_key())
-    response = client.models.generate_content(
-        model="gemini-2.5-flash",
-        contents=query,
-        config={"tools": [{"google_search": {}}]},
-    )
+    client = genai.Client(api_key=_get_api_key())
 
-    text = ""
-    for part in response.candidates[0].content.parts:
-        if hasattr(part, "text") and part.text:
-            text += part.text
+    def do_search():
+        response = client.models.generate_content(
+            model="gemini-2.5-flash",
+            contents=query,
+            config={
+                "tools": [{"google_search": {}}],
+                "temperature": 0.2,
+            },
+        )
 
-    text = text.strip()
-    if not text:
-        raise ValueError("Gemini returned an empty response.")
-    return text
+        if not response.candidates:
+            raise RuntimeError("No candidates returned.")
+
+        text = []
+
+        for part in response.candidates[0].content.parts:
+            if getattr(part, "text", None):
+                text.append(part.text)
+
+        answer = "\n".join(text).strip()
+
+        if not answer:
+            raise RuntimeError("Empty response.")
+
+        return answer
+
+    future = _executor.submit(do_search)
+
+    try:
+        return future.result(timeout=timeout)
+
+    except FutureTimeout:
+        future.cancel()
+        raise TimeoutError("Gemini search timed out.")
 
 
 def _ddg_search(query: str, max_results: int = 6) -> list[dict]:
