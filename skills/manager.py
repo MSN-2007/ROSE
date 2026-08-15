@@ -66,9 +66,21 @@ class SkillManager:
     # ── Discovery ─────────────────────────────────────────────────────────────
 
     def list_skills(self) -> list[dict]:
-        """Return metadata for all catalog skills, including enabled status."""
+        """Return metadata for all catalog skills, including enabled and platform support status."""
         state = _load_state()
         skills: list[dict] = []
+
+        # Probe system capabilities
+        caps_dict = {}
+        curr_os = sys.platform
+        try:
+            from rose_platform.capability import get_capabilities
+            caps = get_capabilities()
+            caps_dict = caps.to_dict()
+            curr_os = caps.os
+        except Exception:
+            pass
+
         for py in sorted(_CATALOG.glob("*.py")):
             if py.name.startswith("_"):
                 continue
@@ -76,15 +88,31 @@ class SkillManager:
                 mod = _load_module(py)
                 meta: dict = getattr(mod, "SKILL_META", {})
                 name = meta.get("name", py.stem)
+
+                # Check platform requirement
+                platform_req = meta.get("platform_req", ["windows", "linux", "macos"])
+                is_platform_supported = curr_os in platform_req or "all" in platform_req
+
+                # Check hardware/feature requirement
+                hardware_req = meta.get("hardware_req", [])
+                missing_hw = [req for req in hardware_req if not caps_dict.get(req, True)]
+                is_hw_supported = len(missing_hw) == 0
+
+                supported = is_platform_supported and is_hw_supported
+
                 skills.append({
-                    "id":          py.stem,
-                    "name":        name,
-                    "description": meta.get("description", "No description"),
-                    "version":     meta.get("version", "1.0.0"),
-                    "author":      meta.get("author", "Unknown"),
-                    "tags":        meta.get("tags", []),
-                    "enabled":     state.get(py.stem, True),
-                    "file":        str(py),
+                    "id":                   py.stem,
+                    "name":                 name,
+                    "description":          meta.get("description", "No description"),
+                    "version":              meta.get("version", "1.0.0"),
+                    "author":               meta.get("author", "Unknown"),
+                    "tags":                 meta.get("tags", []),
+                    "tier":                 meta.get("tier", 0),
+                    "platform_req":         platform_req,
+                    "hardware_req":         hardware_req,
+                    "supported":            supported,
+                    "enabled":              state.get(py.stem, True) and supported,
+                    "file":                 str(py),
                 })
             except Exception as e:
                 skills.append({
@@ -92,6 +120,7 @@ class SkillManager:
                     "name":        py.stem,
                     "description": f"Error loading skill: {e}",
                     "enabled":     False,
+                    "supported":   False,
                     "error":       True,
                 })
         return skills

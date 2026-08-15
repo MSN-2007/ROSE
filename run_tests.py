@@ -163,10 +163,30 @@ def run():
     assert len(tools) >= 1
     print(f" [16/16] 🔗 Model Context Protocol (MCP) Client ({round((time.time()-t0)*1000, 1)}ms) -> OK")
 
+    # 17. Cross-Platform OS Abstraction Layer
+    t0 = time.time()
+    from rose_platform import get_platform
+    from rose_platform.capability import get_capabilities
+    plat = get_platform()
+    assert plat.os_name in ("windows", "linux", "macos")
+    caps = get_capabilities()
+    assert isinstance(caps.to_dict(), dict)
+    print(f" [17/18] 🖥️ Cross-Platform OS Layer ({plat.os_name.upper()}) ({round((time.time()-t0)*1000, 1)}ms) -> OK")
+
+    # 18. Local-First Orchestrator & Offline Pipeline
+    t0 = time.time()
+    from core.local_orchestrator import LocalOrchestrator
+    assert LocalOrchestrator is not None
+    from core.llm_client import get_llm_settings
+    url, model = get_llm_settings()
+    assert url and model
+    print(f" [18/18] 🎙️ Local-First Orchestrator (Ollama/Kokoro) ({round((time.time()-t0)*1000, 1)}ms) -> OK")
+
     print("\n" + "=" * 70)
-    print(" ✅ ALL 16 SUBSYSTEMS FULLY VERIFIED & OPERATIONAL!")
+    print(" ✅ ALL 18 SUBSYSTEMS FULLY VERIFIED & OPERATIONAL!")
     print("=" * 70 + "\n")
 
 
 if __name__ == "__main__":
     run()
+

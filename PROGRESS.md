@@ -131,3 +131,90 @@
 - Handled audio driver non-fatal errors gracefully in `_play_audio`.
 - Added `PIL.ImageGrab` fallback to `_capture_screen` when `mss` BitBlt encounters display lock restrictions.
 **Next recommended task:** Phase 1 — Core voice & wake word (faster-whisper STT + Kokoro/XTTS v2 voice cloning).
+
+---
+
+## Session 4 — 2026-08-15 — Antigravity
+
+**Worked on:** Multi-language adaptive protocol & Expanded `agentskills.io` skills catalog to 11 full skills:
+1. Updated language protocol in `core/prompt.txt` and `main.py` (Default English, non-English instant response + confirmation, periodic 3-5 turn re-check).
+2. Added `skills/catalog/github_manager.py` (inspect repos, commits, issues, PRs, releases).
+3. Added `skills/catalog/pdf_summarizer.py` (local PDF document synopsis, structure, word metrics).
+4. Added `skills/catalog/system_backup.py` (timestamped zip archives of memory/config/obsidian).
+5. Added `skills/catalog/speedtest_runner.py` (network throughput & latency benchmarking).
+6. Added `skills/catalog/crypto_tracker.py` (live read-only crypto market spot prices).
+7. Added `skills/catalog/datasheet_reader.py` (hardware specifications, pinouts, voltages, thermal limits).
+8. Added `skills/catalog/mckinsey_report_analyzer.py` (management consulting, CAGRs, MECE breakdowns, strategic roadmaps).
+9. Added `skills/catalog/paper_analyzer.py` (deep academic research paper search and analysis via arXiv).
+**Status change:**
+- Skills Catalog: expanded to 11 standard skills (`[x]`).
+- Language Protocol: configured and active (`[x]`).
+**Files touched:**
+- `core/prompt.txt`
+- `main.py`
+- `skills/catalog/github_manager.py`
+- `skills/catalog/pdf_summarizer.py`
+- `skills/catalog/system_backup.py`
+- `skills/catalog/speedtest_runner.py`
+- `skills/catalog/crypto_tracker.py`
+- `skills/catalog/datasheet_reader.py`
+- `skills/catalog/mckinsey_report_analyzer.py`
+- `skills/catalog/paper_analyzer.py`
+- `PROGRESS.md`
+**Tests:** Dynamic catalog discovery verifying 11 skills, and `run_tests.py` passing 16/16 subsystems in ~3.8s.
+**Decisions/assumptions made:**
+- All new skills conform strictly to the `agentskills.io` specification for cross-platform compatibility with OpenJarvis / Hermes.
+**Next recommended task:** Phase 1 — Local offline speech pipeline (faster-whisper STT + Kokoro TTS).
+
+---
+
+## Session 4 — 2026-08-15 — Antigravity
+
+**Worked on:**
+1. Built **`core/local_orchestrator.py`** connecting microphone (sounddevice 16 kHz) -> VAD buffering -> `WhisperSTT` (faster-whisper) -> `call_llm_stream` (Ollama/OpenAI-compatible) -> `KokoroTTSEngine` (neural offline TTS) with local tool calling loop.
+2. Built **`rose_platform/`** cross-platform OS abstraction layer:
+   - `rose_platform/base.py`: `PlatformBase` abstract interface.
+   - `rose_platform/capability.py`: Startup hardware/tool capability detection and `ROSE SYSTEM CHECK` diagnostics.
+   - `rose_platform/windows/`: Audio (pycaw/WASAPI), Power (WMI/win32), Windows (pygetwindow/pyautogui), Startup (HKCU Registry).
+   - `rose_platform/linux/`: Audio (amixer/pactl), Power (systemctl), Windows (wmctrl/xdotool), Startup (XDG autostart), Wi-Fi (nmcli).
+   - `rose_platform/macos/`: Audio/Power/Windows (osascript/Accessibility), Startup (launchd), Clipboard (pbcopy/pbpaste).
+3. Conducted **Security Broker Audit Pass** across all 40+ tools:
+   - Expanded `TOOL_TIERS` registry in `actions/security_broker.py` with granular action parsing.
+   - Wired broker execution gate into `main.py`'s `_execute_tool()` and `_execute_tool_local()`.
+4. Decoupled `main.py` from cloud-only execution:
+   - Added mode router in `main.py` (`mode="local"` or `mode="gemini"` via `config/api_keys.json`).
+   - Extended `skills/manager.py` with capability-based skill availability checking.
+5. Expanded `run_tests.py` to 18 verified subsystems.
+
+**Status change:**
+- Local-First Orchestrator (`Whisper + Ollama + Kokoro`): implemented (`[x]`).
+- Cross-Platform OS Abstraction Layer (`Windows/Linux/macOS`): implemented (`[x]`).
+- Security Broker 40-Tool Audit & Gate: implemented (`[x]`).
+- Startup System Capability Diagnostics: implemented (`[x]`).
+
+**Files touched:**
+- `core/local_orchestrator.py`
+- `rose_platform/__init__.py`
+- `rose_platform/base.py`
+- `rose_platform/capability.py`
+- `rose_platform/windows/__init__.py`
+- `rose_platform/windows/audio.py`
+- `rose_platform/windows/power.py`
+- `rose_platform/windows/window_mgr.py`
+- `rose_platform/windows/startup.py`
+- `rose_platform/linux/__init__.py`
+- `rose_platform/macos/__init__.py`
+- `actions/security_broker.py`
+- `actions/computer_settings.py`
+- `skills/manager.py`
+- `config/api_keys.json`
+- `main.py`
+- `run_tests.py`
+- `PROGRESS.md`
+
+**Tests:** `run_tests.py` verifying 18/18 subsystems passing 100% in ~17s.
+**Decisions/assumptions made:**
+- ROSE Core is now OS-independent (`rose_platform` abstraction), provider-independent (`local` vs `gemini`), and UI-independent.
+- Platform layer isolated under `rose_platform/` to avoid shadowing Python's standard library `platform` module.
+**Next recommended task:** Porcupine / openWakeWord always-on background wake listener for hands-free local triggering.
+

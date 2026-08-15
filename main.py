@@ -58,6 +58,10 @@ from actions.background_monitor import (
 )
 from actions.web_search        import _news as _fetch_news_sync
 from memory.config_manager     import get_brief_enabled
+from actions.security_broker   import SecurityBroker
+
+# Module-level Security Broker singleton — shared across both Gemini and local modes
+_broker = SecurityBroker()
 
 
 def get_base_dir():
@@ -727,6 +731,29 @@ class JarvisLive:
         loop   = asyncio.get_event_loop()
         result = "Done."
 
+        # ── Security Broker gate ────────────────────────────────────────────
+        tier = _broker.get_tier(name, args)
+        if tier >= 2:
+            def _broker_check():
+                return _broker.request_execution(
+                    tool_name=name,
+                    description=f"Tool call: {name}({args})",
+                    parameters=args,
+                    execute_fn=lambda: None,  # actual execution happens below
+                )
+            check = await asyncio.to_thread(_broker_check)
+            if check.get("status") == "blocked_pending_confirmation":
+                if not self.ui.muted:
+                    self.ui.set_state("LISTENING")
+                blocked_msg = (
+                    f"Security Broker: '{name}' (Tier {tier}) requires confirmation. "
+                    "Please approve via the dashboard or re-confirm your request."
+                )
+                return types.FunctionResponse(
+                    id=fc.id, name=name,
+                    response={"result": blocked_msg}
+                )
+
         try:
             if name == "open_app":
                 r = await loop.run_in_executor(None, lambda: open_app(parameters=args, response=None, player=self.ui))
@@ -888,6 +915,122 @@ class JarvisLive:
             response={"result": result}
         )
 
+    async def _execute_tool_local(self, name: str, args: dict) -> str:
+        """
+        Thin wrapper used by LocalOrchestrator — same dispatch logic as
+        _execute_tool() but returns a plain str instead of FunctionResponse.
+
+        Security Broker gate is identical.  Vision tools are degraded to
+        screenshot-only (no Gemini image inject) in local mode.
+        """
+        print(f"[LOCAL] 🔧 {name}  {args}")
+        self.ui.set_state("THINKING")
+
+        # Quick-path for save_memory (no broker gate needed — Tier 1)
+        if name == "save_memory":
+            category = args.get("category", "notes")
+            key      = args.get("key", "")
+            value    = args.get("value", "")
+            if key and value:
+                update_memory({category: {key: {"value": value}}})
+            return "ok"
+
+        loop = asyncio.get_event_loop()
+
+        # Security Broker gate (same logic as Gemini path)
+        tier = _broker.get_tier(name, args)
+        if tier >= 2:
+            def _check():
+                return _broker.request_execution(
+                    tool_name=name,
+                    description=f"Local tool call: {name}({args})",
+                    parameters=args,
+                    execute_fn=lambda: None,
+                )
+            chk = await asyncio.to_thread(_check)
+            if chk.get("status") == "blocked_pending_confirmation":
+                self.ui.set_state("LISTENING")
+                return (
+                    f"Security Broker blocked '{name}' (Tier {tier}). "
+                    "Confirm via the dashboard."
+                )
+
+        # Delegate to a minimal FunctionCall-compatible object so we can
+        # reuse _execute_tool() — avoids duplicating all 40 branches.
+        class _FC:
+            def __init__(self, n, a):
+                self.name = n
+                self.args = a
+                self.id   = "local"
+
+        resp = await self._execute_tool(_FC(name, args))
+        # Extract plain string from FunctionResponse
+        try:
+            return str(resp.response.get("result", "Done."))
+        except Exception:
+            return str(resp)
+
+    def _build_local_system_prompt(self) -> str:
+        """Build the system prompt for local mode (same content as Gemini, plain text)."""
+        from datetime import datetime
+        try:
+            cfg = json.loads(open(API_CONFIG_PATH, encoding="utf-8").read())
+            self._asst_name = (cfg.get("assistant_name") or "ROSE").strip()
+            _user_name = (cfg.get("user_name") or "").strip()
+        except Exception:
+            self._asst_name = "ROSE"
+            _user_name = ""
+
+        memory  = load_memory()
+        mem_str = format_memory_for_prompt(memory)
+        sys_p   = _load_system_prompt()
+        now     = datetime.now()
+        time_str = now.strftime("%A, %B %d, %Y — %I:%M %p")
+
+        _addr = (
+            f"ADDRESS: Always call the user '{_user_name}'." if _user_name
+            else "ADDRESS: When speaking English → say 'sir'. "
+                 "When speaking other languages, use natural polite forms."
+        )
+        parts = [
+            f"[CURRENT DATE & TIME]\nRight now it is: {time_str}\n",
+            f"[IDENTITY]\nYour name is {self._asst_name}. "
+            f"Always refer to yourself as {self._asst_name}.\n{_addr}\n",
+        ]
+        if mem_str:
+            parts.append(mem_str)
+        parts.append(sys_p)
+        return "\n".join(parts)
+
+    async def _run_local(self):
+        """Local execution loop: Whisper → Ollama → Kokoro. Runs until cancelled."""
+        from core.local_orchestrator import LocalOrchestrator
+
+        # Print capability report at startup
+        try:
+            from rose_platform.capability import check_capabilities, print_report
+            caps = check_capabilities()
+            print_report(caps)
+        except Exception as e:
+            print(f"[LOCAL] Capability check skipped: {e}")
+
+        cfg = {}
+        try:
+            cfg = json.loads(open(API_CONFIG_PATH, encoding="utf-8").read())
+        except Exception:
+            pass
+
+        sys_prompt = self._build_local_system_prompt()
+        orch = LocalOrchestrator(
+            config=cfg,
+            system_prompt=sys_prompt,
+            tool_execute_cb=self._execute_tool_local,
+            ui=self.ui,
+        )
+        await orch.run()
+
+    async def _run_gemini(self):
+        """Original Gemini Live WebSocket loop (moved verbatim from run())."""
     async def _send_realtime(self):
         while True:
             msg = await self.out_queue.get()
@@ -1403,20 +1546,40 @@ class JarvisLive:
     # ── main loop ───────────────────────────────────────────────────────────
 
     async def run(self):
+        """
+        Top-level entry point.  Reads 'mode' from config and routes to:
+          'local'  → _run_local()  (Whisper + Ollama + Kokoro, fully offline)
+          'gemini' → _run_gemini() (Gemini Live WebSocket, default)
+        """
         self._loop = asyncio.get_event_loop()
 
-        # Start dashboard (optional — needs: pip install fastapi "uvicorn[standard]" cryptography)
+        # Start dashboard (shared by both modes)
         try:
             from dashboard.server import DashboardServer
             self._dashboard = DashboardServer()
             self._dashboard.set_connect_callback(self._on_phone_connected)
             asyncio.create_task(self._dashboard.serve())
-            # Runs for the whole lifetime, not just inside an active session
             asyncio.create_task(self._process_dashboard_commands())
         except Exception as e:
             print(f"[Dashboard] Disabled: {e}")
             self._dashboard = None
 
+        # Read mode from config
+        try:
+            cfg  = json.loads(open(API_CONFIG_PATH, encoding="utf-8").read())
+            mode = cfg.get("mode", "gemini").strip().lower()
+        except Exception:
+            mode = "gemini"
+
+        print(f"[ROSE] Mode: {mode.upper()}")
+
+        if mode == "local":
+            await self._run_local()
+        else:
+            await self._run_gemini()
+
+    async def _run_gemini(self):
+        """Gemini Live WebSocket loop — original implementation, untouched."""
         while True:
             try:
                 print("[ROSE] Connecting...")
@@ -1537,5 +1700,6 @@ def main():
     threading.Thread(target=runner, daemon=True).start()
     ui.root.mainloop()
 
+
 if __name__ == "__main__":
-    main()
+    main()

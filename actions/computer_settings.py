@@ -7,6 +7,13 @@ import subprocess
 import platform
 from pathlib import Path
 
+# Platform abstraction — ROSE core uses this for new OS-level features
+try:
+    from rose_platform import get_platform as _get_platform
+    _PLATFORM = _get_platform()
+except Exception:
+    _PLATFORM = None
+
 try:
     import pyautogui
     pyautogui.FAILSAFE = True
@@ -587,32 +594,32 @@ _DANGEROUS_ACTIONS = {"restart", "shutdown"}
 
 
 def _detect_action(description: str) -> dict:
-
-    from google import genai as _genai
-    _client = _genai.Client(api_key=_get_api_key())
-
     available = ", ".join(sorted(ACTION_MAP.keys())) + \
                 ", volume_set, type_text, press_key, reload_n"
 
-    prompt = f"""You are an intent detector for a computer control assistant.
+    prompt = (
+        f"You are an intent detector for a computer control assistant.\n"
+        f'The user issued a command: "{description}"\n'
+        f"Available actions: {available}\n"
+        f'Return ONLY valid JSON: {{"action": "action_name", "value": null_or_value}}\n'
+        f"Rules: pick the single best matching action. "
+        f"For volume_set value is int 0-100. For type_text value is the text. "
+        f"Return ONLY the JSON."
+    )
 
-The user issued a command (possibly in any language): "{description}"
-
-Available actions: {available}
-
-Return ONLY a valid JSON object:
-{{"action": "action_name", "value": null_or_value}}
-
-Rules:
-- Pick the single best matching action from the available list.
-- For volume_set: value is an integer 0-100.
-- For type_text: value is the exact text to type.
-- For press_key: value is the key name (e.g. "f5", "tab", "enter").
-- For reload_n: value is an integer (number of times to reload).
-- If no clear match, pick the closest action.
-- Return ONLY the JSON, no explanation, no markdown."""
-
+    # Try local LLM first (offline), fall back to Gemini if configured
     try:
+        from core.llm_client import call_llm_text
+        raw = call_llm_text(prompt, timeout=15)
+        raw = re.sub(r"```(?:json)?", "", raw).strip().rstrip("`").strip()
+        return json.loads(raw)
+    except Exception:
+        pass
+
+    # Gemini fallback (requires internet + API key)
+    try:
+        from google import genai as _genai
+        _client = _genai.Client(api_key=_get_api_key())
         resp = _client.models.generate_content(model="gemini-2.5-flash-lite", contents=prompt)
         text = re.sub(r"```(?:json)?", "", resp.text).strip().rstrip("`").strip()
         return json.loads(text)

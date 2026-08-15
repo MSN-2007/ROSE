@@ -42,25 +42,87 @@ class ActionLogEntry:
 class SecurityBroker:
     """Classifies actions by Tier and manages confirmations and audit logs."""
 
-    # Default tool tier mappings
-    TOOL_TIERS = {
-        "read_file": 0,
-        "search_web": 0,
-        "get_system_status": 0,
-        "list_skills": 0,
-        "weather_action": 0,
-        "flight_finder": 0,
-        "create_file": 1,
-        "save_memory": 1,
-        "schedule_task": 1,
-        "delete_file": 2,
-        "run_shell": 2,
-        "system_power": 2,
-        "execute_script": 2,
-        "send_message": 2,
-        "purchase_item": 3,
-        "submit_otp": 3,
-        "payment_action": 3,
+    # ── Complete ROSE tool tier registry ────────────────────────────────────
+    # TIER 0 — Read-only, instant, no side effects
+    # TIER 1 — Reversible writes, no confirmation needed
+    # TIER 2 — Meaningful system changes, requires user confirmation
+    # TIER 3 — Critical/external/financial, requires explicit OTP + approval
+    TOOL_TIERS: dict[str, int] = {
+        # ── TIER 0: Read-only ────────────────────────────────────────────────
+        "read_file":              0,
+        "system_status":          0,
+        "get_system_status":      0,
+        "list_skills":            0,
+        "weather_action":         0,
+        "weather_report":         0,
+        "web_search":             0,
+        "screen_process":         0,   # read-only capture
+        "youtube_video":          0,   # info/trending/summarise modes
+        "flight_finder":          0,
+        "file_processor":         0,   # read/analyse only
+        "manage_monitor":         0,   # list only
+        # Skills (all read-only)
+        "calculator":             0,
+        "unit_converter":         0,
+        "arxiv_search":           0,
+        "crypto_tracker":         0,
+        "datasheet_reader":       0,
+        "mckinsey_report_analyzer": 0,
+        "paper_analyzer":         0,
+        "speedtest_runner":       0,
+        "pdf_summarizer":         0,
+        "github_manager":         0,   # read mode; write mode → Tier 2
+
+        # ── TIER 1: Reversible writes ────────────────────────────────────────
+        "create_file":            1,
+        "save_memory":            1,
+        "reminder":               1,
+        "schedule_task":          1,
+        "open_app":               1,
+        "close_camera":           1,
+        "youtube_video_play":     1,   # plays video (reversible)
+        "browser_control":        1,   # navigation/search; form submission → Tier 2
+        "desktop_control":        1,   # wallpaper / organize (reversible)
+        "file_controller_read":   1,   # create/read actions
+        "system_backup":          1,   # writes to backups/ only
+        "computer_settings":      1,   # volume / brightness (non-destructive)
+
+        # ── TIER 2: System changes — confirmation required ────────────────────
+        "delete_file":            2,
+        "run_shell":              2,
+        "system_power":           2,
+        "execute_script":         2,
+        "file_controller":        2,   # delete/move/overwrite actions
+        "send_message":           2,   # external communication
+        "computer_control":       2,   # mouse/keyboard automation
+        "code_helper":            2,   # write/run code
+        "dev_agent":              2,   # sandboxed coding agent
+        "game_updater":           2,   # modifies game files
+        "manage_monitor_add":     2,   # background task modification
+        "manage_monitor_remove":  2,
+        "startup_register":       2,   # modifies boot behaviour
+        "computer_settings_power":2,   # WiFi toggle, restart, shutdown
+        "obsidian_write":         2,   # vault modification
+        "local_rag_index":        2,   # index update
+
+        # ── TIER 3: Critical / irreversible / external consequences ──────────
+        "purchase_item":          3,
+        "submit_otp":             3,
+        "payment_action":         3,
+        "shutdown_jarvis":        3,   # terminates the process
+        "delete_permanent":       3,   # bypass trash, permanent delete
+    }
+
+    # ── Tier-2/3 actions within multi-action tools ───────────────────────────
+    # Used by get_tier() to inspect action parameters for finer-grained control
+    _COMPUTER_SETTINGS_TIER2 = {
+        "restart", "shutdown", "toggle_wifi", "lock_screen",
+    }
+    _FILE_CONTROLLER_TIER2 = {
+        "delete", "move", "copy", "organize_desktop",
+    }
+    _BROWSER_TIER2 = {
+        "fill_form", "type", "smart_type", "click", "smart_click",
     }
 
     def __init__(self) -> None:
@@ -91,8 +153,44 @@ class SecurityBroker:
     def get_pending_approvals(self) -> list[dict[str, Any]]:
         return [entry.to_dict() for entry in self._pending_approvals.values()]
 
+    def get_tier(self, tool_name: str, parameters: dict[str, Any] | None = None) -> int:
+        """
+        Return the security tier for a tool call, considering parameters
+        for multi-action tools (computer_settings, file_controller, browser_control).
+        """
+        params = parameters or {}
+        action = str(params.get("action", "")).lower().strip()
+
+        if tool_name == "computer_settings":
+            if action in self._COMPUTER_SETTINGS_TIER2:
+                return 2
+            return self.TOOL_TIERS.get("computer_settings", 1)
+
+        if tool_name == "file_controller":
+            if action in self._FILE_CONTROLLER_TIER2:
+                return 2
+            return 1   # create, read, list, find → Tier 1
+
+        if tool_name == "browser_control":
+            if action in self._BROWSER_TIER2:
+                return 2
+            return 1
+
+        if tool_name == "manage_monitor":
+            if action in ("add", "remove"):
+                return 2
+            return 0   # list → Tier 0
+
+        if tool_name == "github_manager":
+            if action in ("create_pr", "commit", "push", "delete"):
+                return 2
+            return 0
+
+        return self.TOOL_TIERS.get(tool_name, 2)
+
     def classify_tier(self, tool_name: str, parameters: dict[str, Any] | None = None) -> int:
-        return self.TOOL_TIERS.get(tool_name, 2)  # default to Tier 2 for safety
+        """Alias for get_tier() — used by existing code."""
+        return self.get_tier(tool_name, parameters)
 
     def request_execution(
         self,
