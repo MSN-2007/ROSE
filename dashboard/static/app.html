@@ -208,6 +208,7 @@
 
     <div class="spacer"></div>
 
+    <button class="nav-btn" onclick="openDrawer('telemetry')">📊 Observability</button>
     <button class="nav-btn" onclick="openDrawer('skills')">⚡ Skills <span class="badge" id="b-skills">3</span></button>
     <button class="nav-btn" onclick="openDrawer('scheduler')">⏱️ Scheduler</button>
     <button class="nav-btn" onclick="openDrawer('connectors')">🔌 Connectors</button>
@@ -216,6 +217,66 @@
 
     <div class="url">__IP__:__PORT__</div>
   </header>
+
+  <!-- LIVE AI OBSERVABILITY HUD BAR -->
+  <section id="obs-hud" style="flex-shrink:0;background:rgba(0,13,20,0.85);backdrop-filter:blur(10px);border-bottom:1px solid var(--border);padding:8px 16px;display:flex;flex-direction:column;gap:6px;">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+      
+      <!-- Status Badges -->
+      <div style="display:flex;align-items:center;gap:6px;">
+        <span id="hud-loc-badge" class="tier-badge tier-0" style="font-family:monospace;font-size:10px;">LOCAL: Ollama (llama3) ● ONLINE</span>
+        <span id="hud-api-badge" class="tier-badge tier-1" style="font-family:monospace;font-size:10px;">API: Gemini ● READY</span>
+      </div>
+
+      <!-- Local vs API Ratio & Context Meter -->
+      <div style="display:flex;align-items:center;gap:14px;flex:1;min-width:280px;">
+        <!-- Ratio Bar -->
+        <div style="flex:1;">
+          <div style="display:flex;justify-content:space-between;font-size:9px;font-weight:700;font-family:monospace;color:var(--muted);margin-bottom:3px;">
+            <span>MODEL USAGE</span>
+            <span id="hud-usage-txt" style="color:var(--cyan);">LOCAL 100% | API 0%</span>
+          </div>
+          <div style="height:5px;background:rgba(255,255,255,0.06);border-radius:3px;overflow:hidden;display:flex;">
+            <div id="hud-loc-bar" style="height:100%;width:100%;background:#06b6d4;transition:width 0.3s;"></div>
+            <div id="hud-api-bar" style="height:100%;width:0%;background:#f59e0b;transition:width 0.3s;"></div>
+          </div>
+        </div>
+
+        <!-- Context Meter -->
+        <div style="flex:1;">
+          <div style="display:flex;justify-content:space-between;font-size:9px;font-weight:700;font-family:monospace;color:var(--muted);margin-bottom:3px;">
+            <span>CONTEXT</span>
+            <span id="hud-ctx-txt" style="color:var(--amber);">8.4k / 32k (26%)</span>
+          </div>
+          <div style="height:5px;background:rgba(255,255,255,0.06);border-radius:3px;overflow:hidden;">
+            <div id="hud-ctx-bar" style="height:100%;width:26%;background:var(--amber);transition:width 0.3s;"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Quick Metrics & Graph Toggle -->
+      <div style="display:flex;align-items:center;gap:10px;">
+        <span id="hud-tok-txt" style="font-family:monospace;font-size:10px;color:var(--text);">TOKENS: 0 in / 0 out</span>
+        <button class="nav-btn" onclick="toggleHudChart()" style="padding:2px 7px;font-size:9px;">📈 Chart</button>
+      </div>
+
+    </div>
+
+    <!-- Collapsible Inline Activity Graph -->
+    <div id="hud-chart-wrap" style="display:none;margin-top:4px;padding-top:6px;border-top:1px dashed var(--border);">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
+        <span style="font-size:10px;font-family:monospace;color:var(--muted);font-weight:700;">LIVE MODEL & TOKEN ACTIVITY</span>
+        <div style="display:flex;gap:4px;" id="hud-time-filters">
+          <button class="nav-btn" style="padding:1px 5px;font-size:9px;" onclick="setTimeframe('LIVE')">LIVE</button>
+          <button class="nav-btn" style="padding:1px 5px;font-size:9px;" onclick="setTimeframe('1H')">1H</button>
+          <button class="nav-btn" style="padding:1px 5px;font-size:9px;" onclick="setTimeframe('TODAY')">TODAY</button>
+          <button class="nav-btn" style="padding:1px 5px;font-size:9px;" onclick="setTimeframe('7D')">7D</button>
+          <button class="nav-btn" style="padding:1px 5px;font-size:9px;" onclick="setTimeframe('30D')">30D</button>
+        </div>
+      </div>
+      <canvas id="hud-canvas" width="800" height="70" style="width:100%;height:70px;background:rgba(0,0,0,0.3);border:1px solid var(--border);border-radius:6px;display:block;"></canvas>
+    </div>
+  </section>
 
   <!-- FEED -->
   <main id="feed"></main>
@@ -719,6 +780,91 @@
         });
       }
 
+      if (type === 'telemetry') {
+        title.textContent = '📊 AI Model Observability & Token Telemetry';
+        const res = await _authFetch(`/api/model_telemetry?timeframe=${_currentTimeframe}`);
+        const data = await res.json();
+        
+        const loc = data.model_usage?.local_percentage || 0;
+        const api = data.model_usage?.api_percentage || 0;
+        const ctx = data.context || {};
+        const tok = data.tokens || {};
+        const l_tok = tok.local || {};
+        const a_tok = tok.api || {};
+        const req = data.current_request || {};
+        const tk = data.tasks || {};
+
+        body.innerHTML = `
+          <!-- Top Overview Grid -->
+          <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(130px, 1fr));gap:10px;">
+            <div class="item-card" style="border-left:3px solid #06b6d4;">
+              <div class="item-card-h" style="color:#06b6d4;font-size:11px;">LOCAL (Ollama)</div>
+              <div style="font-size:18px;font-weight:700;margin:4px 0;">${data.model_usage?.local_requests || 0} <span style="font-size:11px;color:var(--muted);">reqs</span></div>
+              <div class="item-card-p">${(l_tok.total || 0).toLocaleString()} tokens • $0.00</div>
+            </div>
+
+            <div class="item-card" style="border-left:3px solid #f59e0b;">
+              <div class="item-card-h" style="color:#f59e0b;font-size:11px;">API (Gemini/Cloud)</div>
+              <div style="font-size:18px;font-weight:700;margin:4px 0;">${data.model_usage?.api_requests || 0} <span style="font-size:11px;color:var(--muted);">reqs</span></div>
+              <div class="item-card-p">${(a_tok.total || 0).toLocaleString()} tokens • ${data.api_panel?.cost_display || '$0.00'}</div>
+            </div>
+
+            <div class="item-card" style="border-left:3px solid var(--green);">
+              <div class="item-card-h" style="color:var(--green);font-size:11px;">TASKS SUMMARY</div>
+              <div style="font-size:14px;font-weight:700;margin:4px 0;">${tk.completed_locally || 0} <span style="font-size:10px;color:var(--muted);">Local</span> • ${tk.required_api || 0} <span style="font-size:10px;color:var(--muted);">API</span></div>
+              <div class="item-card-p">Failed: <span style="color:#f87171;">${tk.failed || 0}</span></div>
+            </div>
+
+            <div class="item-card" style="border-left:3px solid #a855f7;">
+              <div class="item-card-h" style="color:#a855f7;font-size:11px;">ACTIVE ROUTE</div>
+              <div style="font-size:12px;font-weight:700;margin:4px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(req.route || 'LOCAL DEFAULT')}</div>
+              <div class="item-card-p">${esc(req.provider || 'Ollama')} • ${req.latency_s || 0}s</div>
+            </div>
+          </div>
+
+          <!-- Interactive Activity Timeline Chart -->
+          <div class="item-card">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+              <div class="item-card-h">📈 Model Activity & Token Trends</div>
+              <div style="display:flex;gap:4px;">
+                <button class="nav-btn" style="padding:2px 6px;font-size:9px;" onclick="setTimeframe('LIVE')">LIVE</button>
+                <button class="nav-btn" style="padding:2px 6px;font-size:9px;" onclick="setTimeframe('1H')">1H</button>
+                <button class="nav-btn" style="padding:2px 6px;font-size:9px;" onclick="setTimeframe('TODAY')">TODAY</button>
+                <button class="nav-btn" style="padding:2px 6px;font-size:9px;" onclick="setTimeframe('7D')">7D</button>
+                <button class="nav-btn" style="padding:2px 6px;font-size:9px;" onclick="setTimeframe('30D')">30D</button>
+              </div>
+            </div>
+            <canvas id="modal-chart-canvas" width="700" height="140" style="width:100%;height:140px;background:rgba(0,0,0,0.3);border:1px solid var(--border);border-radius:8px;"></canvas>
+            <div style="display:flex;justify-content:center;gap:18px;margin-top:8px;font-size:11px;font-family:monospace;">
+              <span style="color:#06b6d4;">━ Local Model Activity</span>
+              <span style="color:#f59e0b;">━ API Cloud Activity</span>
+            </div>
+          </div>
+
+          <!-- Context & Detailed Token Breakdown -->
+          <div class="item-card">
+            <div class="item-card-h">Context Window Breakdown (${ctx.current || 0} / ${ctx.limit || 32768} tokens - ${ctx.percentage || 0}%)</div>
+            <div style="height:8px;background:rgba(255,255,255,0.06);border-radius:4px;overflow:hidden;display:flex;margin:8px 0 12px;">
+              <div style="width:15%;background:#6366f1;" title="System Prompt"></div>
+              <div style="width:35%;background:#06b6d4;" title="Conversation History"></div>
+              <div style="width:10%;background:#22c55e;" title="Tools"></div>
+              <div style="width:${Math.max(ctx.percentage - 60, 5)}%;background:#f59e0b;" title="Current Request"></div>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:11px;color:var(--muted);">
+              <div>• System Prompt: ~450 tokens</div>
+              <div>• Conversation History: ~1,200 tokens</div>
+              <div>• Tool Definitions: ~350 tokens</div>
+              <div>• Current Utterance: ~${req.input_tokens || 150} tokens</div>
+            </div>
+          </div>
+        `;
+
+        setTimeout(() => {
+          const cv = document.getElementById('modal-chart-canvas');
+          if (cv) drawTelemetryCanvas(cv, data.series || []);
+        }, 50);
+      }
+
       if (type === 'about') {
         title.textContent = 'ROSE — Confirmation-Gated Assistant';
         body.innerHTML = `
@@ -733,6 +879,169 @@
     function closeDrawer() {
       document.getElementById('drawer-modal').classList.remove('open');
     }
+
+    // ── Real-Time Telemetry & Canvas Chart Engine ─────────────────────────────
+    let _currentTimeframe = 'LIVE';
+    let _lastTelemetryData = null;
+    let _hudChartOpen = false;
+
+    function toggleHudChart() {
+      const wrap = document.getElementById('hud-chart-wrap');
+      _hudChartOpen = !_hudChartOpen;
+      wrap.style.display = _hudChartOpen ? 'block' : 'none';
+      if (_hudChartOpen && _lastTelemetryData) {
+        const cv = document.getElementById('hud-canvas');
+        if (cv) drawTelemetryCanvas(cv, _lastTelemetryData.series || []);
+      }
+    }
+
+    function setTimeframe(tf) {
+      _currentTimeframe = tf;
+      fetchTelemetry();
+    }
+
+    async function fetchTelemetry() {
+      try {
+        const res = await _authFetch(`/api/model_telemetry?timeframe=${_currentTimeframe}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        applyTelemetryData(data);
+      } catch (_) {}
+    }
+
+    function applyTelemetryData(data) {
+      _lastTelemetryData = data;
+      const u = data.model_usage || {};
+      const ctx = data.context || {};
+      const tok = data.tokens || {};
+      const l_tok = tok.local || {};
+      const a_tok = tok.api || {};
+      const curr = data.current_model || {};
+
+      // Badges
+      const locB = document.getElementById('hud-loc-badge');
+      const apiB = document.getElementById('hud-api-badge');
+      if (locB) locB.textContent = `LOCAL: ${curr.provider === 'Ollama' ? curr.model : 'Ollama (llama3)'} ● ONLINE`;
+      if (apiB) apiB.textContent = `API: ${curr.provider !== 'Ollama' ? curr.model : 'Gemini'} ● READY`;
+
+      // Ratio bar
+      const l_pct = u.local_percentage || 0;
+      const a_pct = u.api_percentage || 0;
+      const usageTxt = document.getElementById('hud-usage-txt');
+      const locBar = document.getElementById('hud-loc-bar');
+      const apiBar = document.getElementById('hud-api-bar');
+
+      if (u.total_requests > 0) {
+        if (usageTxt) usageTxt.textContent = `LOCAL ${l_pct.toFixed(0)}% | API ${a_pct.toFixed(0)}%`;
+        if (locBar) locBar.style.width = `${l_pct}%`;
+        if (apiBar) apiBar.style.width = `${a_pct}%`;
+      } else {
+        if (usageTxt) usageTxt.textContent = `NO REQS YET`;
+        if (locBar) locBar.style.width = `100%`;
+        if (apiBar) apiBar.style.width = `0%`;
+      }
+
+      // Context meter
+      const c_val = ctx.current || 0;
+      const c_lim = ctx.limit || 32768;
+      const c_pct = ctx.percentage || 0;
+      const ctxTxt = document.getElementById('hud-ctx-txt');
+      const ctxBar = document.getElementById('hud-ctx-bar');
+      if (ctxTxt) ctxTxt.textContent = `${(c_val/1000).toFixed(1)}k / ${(c_lim/1000).toFixed(0)}k (${c_pct.toFixed(0)}%)`;
+      if (ctxBar) ctxBar.style.width = `${Math.min(c_pct, 100)}%`;
+
+      // Token counter
+      const tokTxt = document.getElementById('hud-tok-txt');
+      if (tokTxt) {
+        const l_tot = (l_tok.input || 0) + (l_tok.output || 0);
+        const a_tot = (a_tok.input || 0) + (a_tok.output || 0);
+        tokTxt.textContent = `TOKENS: L:${(l_tot/1000).toFixed(1)}k | A:${(a_tot/1000).toFixed(1)}k`;
+      }
+
+      // Draw active canvases
+      if (_hudChartOpen) {
+        const hcv = document.getElementById('hud-canvas');
+        if (hcv) drawTelemetryCanvas(hcv, data.series || []);
+      }
+      const mcv = document.getElementById('modal-chart-canvas');
+      if (mcv) drawTelemetryCanvas(mcv, data.series || []);
+    }
+
+    function drawTelemetryCanvas(canvas, series) {
+      const ctx = canvas.getContext('2d');
+      const w = canvas.width;
+      const h = canvas.height;
+      ctx.clearRect(0, 0, w, h);
+
+      // Background grid lines
+      ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+      ctx.lineWidth = 1;
+      for (let y = 15; y < h; y += 25) {
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+      }
+
+      if (!series || series.length === 0) {
+        ctx.fillStyle = '#5e6a7e';
+        ctx.font = '11px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText('Awaiting live model inference telemetry...', w / 2, h / 2 + 4);
+        return;
+      }
+
+      const pts = series.slice(-40);
+      const n = pts.length;
+      if (n < 2) return;
+
+      const maxTokens = Math.max(...pts.map(p => p.tokens || 10), 100);
+      const dx = (w - 24) / (n - 1);
+
+      // Draw Local (Cyan) curve
+      ctx.beginPath();
+      ctx.strokeStyle = '#06b6d4';
+      ctx.lineWidth = 2;
+      let firstLoc = true;
+      for (let i = 0; i < n; i++) {
+        const p = pts[i];
+        if (p.is_local) {
+          const x = 12 + i * dx;
+          const y = h - 10 - ((p.tokens || 0) / maxTokens) * (h - 22);
+          if (firstLoc) { ctx.moveTo(x, y); firstLoc = false; }
+          else { ctx.lineTo(x, y); }
+        }
+      }
+      ctx.stroke();
+
+      // Draw API (Amber) curve
+      ctx.beginPath();
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 2;
+      let firstApi = true;
+      for (let i = 0; i < n; i++) {
+        const p = pts[i];
+        if (!p.is_local) {
+          const x = 12 + i * dx;
+          const y = h - 10 - ((p.tokens || 0) / maxTokens) * (h - 22);
+          if (firstApi) { ctx.moveTo(x, y); firstApi = false; }
+          else { ctx.lineTo(x, y); }
+        }
+      }
+      ctx.stroke();
+
+      // Draw Glowing Points
+      for (let i = 0; i < n; i++) {
+        const p = pts[i];
+        const x = 12 + i * dx;
+        const y = h - 10 - ((p.tokens || 0) / maxTokens) * (h - 22);
+        ctx.fillStyle = p.is_local ? '#06b6d4' : '#f59e0b';
+        ctx.beginPath();
+        ctx.arc(x, y, 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Start background telemetry polling (1.5s interval)
+    setInterval(fetchTelemetry, 1500);
+    setTimeout(fetchTelemetry, 300);
 
     async function toggleSkill(id, enabled) {
       await _authFetch('/api/skills/toggle', {

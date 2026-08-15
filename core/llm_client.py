@@ -218,11 +218,43 @@ def check_model_available(log: Callable | None = None) -> bool:
         return True   # Ollama might still be starting up; non-blocking
 
 
+_cached_resolved_model: str | None = None
+
+
 def get_llm_settings() -> tuple[str, str]:
-    """Returns (base_url, model_name)."""
+    """Returns (base_url, model_name). Auto-resolves to pulled Ollama models if needed."""
+    global _cached_resolved_model
     cfg   = _load_config()
     url   = cfg.get("llm_url",   _DEFAULTS["llm_url"]).rstrip("/")
     model = cfg.get("llm_model", _DEFAULTS["llm_model"])
+
+    if get_llm_provider() == "ollama":
+        if _cached_resolved_model:
+            return url, _cached_resolved_model
+        try:
+            resp = requests.get(f"{url}/api/tags", timeout=2)
+            if resp.status_code == 200:
+                pulled = [m.get("name", "") for m in resp.json().get("models", [])]
+                if pulled:
+                    # 1. Exact match
+                    if model in pulled:
+                        _cached_resolved_model = model
+                        return url, model
+                    # 2. Base match (e.g. "llama3" in "llama3:latest" or "llama3.2" -> "llama3:latest")
+                    base = model.split(":")[0].replace(".2", "")
+                    for p in pulled:
+                        if p == model or p.startswith(base):
+                            _cached_resolved_model = p
+                            return url, p
+                    # 3. Fallback to best installed model
+                    for preferred in ("llama3:latest", "qwen2.5:7b", "mistral:latest", "gemma3:4b"):
+                        if preferred in pulled:
+                            _cached_resolved_model = preferred
+                            return url, preferred
+                    _cached_resolved_model = pulled[0]
+                    return url, pulled[0]
+        except Exception:
+            pass
     return url, model
 
 

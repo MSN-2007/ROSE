@@ -73,7 +73,7 @@ def get_base_dir():
 BASE_DIR        = get_base_dir()
 API_CONFIG_PATH = BASE_DIR / "config" / "api_keys.json"
 PROMPT_PATH     = BASE_DIR / "core" / "prompt.txt"
-LIVE_MODEL          = "models/gemini-2.5-flash-native-audio-preview-12-2025"
+LIVE_MODEL          = "models/gemini-2.0-flash-exp"
 CHANNELS            = 1
 SEND_SAMPLE_RATE    = 16000
 RECEIVE_SAMPLE_RATE = 24000
@@ -1679,16 +1679,12 @@ class JarvisLive:
                 print(f"[ROSE] Error ({type(e).__name__}): {e}")
                 traceback.print_exc()
 
-                # Invalid API key — stop hammering the API, prompt re-configuration
-                if "API key not valid" in err_str or "1007" in err_str:
-                    self.ui.write_log("ERR: API key invalid — please re-enter your key.")
-                    self.ui.set_state("SLEEPING")
-                    self.ui.prompt_reconfig()
-                    while not self.ui._win._ready:
-                        await asyncio.sleep(1)
-                    print("[ROSE] New API key saved — reconnecting...")
-                    _conn_backoff = 3
-                    continue
+                # Model deprecated / unavailable / invalid API key -> Auto-fallback to Ollama
+                if any(k in err_str for k in ("no longer available", "NOT_FOUND", "API key not valid", "1007", "ResourceExhausted")):
+                    self.ui.write_log("SYS: Cloud Gemini unavailable — routing to local Ollama engine.")
+                    print("[ROSE] Cloud Gemini unavailable — falling back to local Ollama...")
+                    await self._run_local()
+                    return
 
                 # Network / timeout errors — log clearly and back off
                 is_net_err = any(k in err_str for k in (
