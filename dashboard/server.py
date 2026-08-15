@@ -985,4 +985,9 @@ class DashboardServer:
         proto = "https" if use_ssl else "http"
         print(f"[Dashboard] {proto}://{self._ip}:{PORT}")
         print("[Dashboard] Press 'Remote Control' in JARVIS UI to get the QR code.")
-        await uvicorn.Server(cfg).serve()
+        try:
+            await uvicorn.Server(cfg).serve()
+        except (OSError, SystemExit) as e:
+            print(f"[Dashboard] Port {PORT} already bound or in use ({e}).")
+        except Exception as e:
+            print(f"[Dashboard] Server notice: {e}")
