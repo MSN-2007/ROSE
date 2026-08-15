@@ -308,11 +308,24 @@ TOOL_DECLARATIONS = [
     },
     {
         "name": "file_controller",
-        "description": "Manages files and folders: list, create, delete, move, copy, rename, read, write, find, disk usage.",
+        "description": "Manages files and folders: list, create, open, delete, move, copy, rename, read, write, find, disk usage.",
         "parameters": {
             "type": "OBJECT",
             "properties": {
-                "action":      {"type": "STRING", "description": "list | create_file | create_folder | delete | move | copy | rename | read | write | find | largest | disk_usage | organize_desktop | info"},
+                "action": {
+                    "type": "STRING",
+                    "description": (
+                        "Use exactly one action: "
+                        "list = show folder contents; "
+                        "create_file = create a file; "
+                        "create_folder = create a folder; "
+                        "open_folder = open a folder in the file manager; "
+                        "delete = delete a file/folder; "
+                        "move = move; copy = copy; rename = rename; "
+                        "read = read a file; write = write to a file; "
+                        "find = search for files; info = get file information."
+                    ),
+                },
                 "path":        {"type": "STRING", "description": "File/folder path or shortcut: desktop, downloads, documents, home"},
                 "destination": {"type": "STRING", "description": "Destination path for move/copy"},
                 "new_name":    {"type": "STRING", "description": "New name for rename"},
