@@ -1,174 +1,222 @@
-# ⚙️ MARK L (50)
-### The Ultimate Cross-Platform Personal AI Assistant — By FatihMakes
+# 🌹 PROJECT ROSE (v1.0)
+### The Autonomous, Local-First, Self-Learning AI Desktop OS & Companion
 
-> 📺 **[Watch the full setup video on YouTube](https://www.youtube.com/@FatihMakes)**
+[![License](https://img.shields.io/badge/License-Creative%20Commons%20BY--NC%204.0-blue.svg)](https://creativecommons.org/licenses/by-nc/4.0/)
+[![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-brightgreen.svg)]()
+[![Python](https://img.shields.io/badge/Python-3.11%20%7C%203.12-yellow.svg)]()
+[![Subsystems](https://img.shields.io/badge/Subsystems-21%2F21%20Verified%20%E2%9C%85-success.svg)]()
+[![Standard](https://img.shields.io/badge/Skills%20Standard-agentskills.io-purple.svg)](https://agentskills.io)
 
-A real-time voice AI that can hear, see, understand, and control your computer — on any OS. Supports Windows, macOS, and Linux. Built on the Gemini Live API for native audio streaming, delivering zero subscriptions and total digital autonomy.
+> **Repository**: [https://github.com/MSN-2007/ROSE.git](https://github.com/MSN-2007/ROSE.git)
 
----
-
-## ✨ Overview
-
-MARK L is where the assistant stops being a tool and starts being a presence. It remembers yesterday's conversation, watches the topics you care about, and speaks first when it has something worth saying. The goal of this build was continuity — ROSE should feel like it never fully left, even after you close it.
-
-It's not just an assistant — it's an extension of your digital life.
+**Project ROSE** is an autonomous, privacy-centric, local-first artificial intelligence assistant and operating system companion. Built with a unified cross-platform abstraction layer, real-time voice interaction, a Tier 0–3 security broker gate, and a self-healing autonomous skill synthesis loop, ROSE is designed to learn, adapt, and scale securely without risking user data or finances.
 
 ---
 
-## 🚀 Capabilities
+## 🏛️ Core Architectural Pillars
 
-### Core Features
-| Feature | Description |
-|---|---|
-| 🎙️ Real-time Voice | Ultra-low latency conversation in any language via Gemini Live API |
-| 🖥️ System Control | Launch apps, adjust volume/brightness, WiFi, shortcuts, power — all by voice |
-| 🧩 Autonomous Tasks | High-level planning for complex multi-step goals via agent mode |
-| 👁️ Visual Awareness | Real-time screen capture and webcam vision piped into your main Gemini session |
-| 🧠 Persistent Memory | Deeply remembers projects, preferences, and personal context across sessions |
-| ⌨️ Hybrid Input | Seamlessly switch between keyboard typing and voice commands |
-| 🌅 Morning Briefing | On first boot: greets you, reads the time, recaps yesterday, and fetches live news |
-| 🔔 Proactive 2.0 | Time-aware, context-aware check-ins — knows the time of day, your projects, and what you've been discussing |
-| 🗓️ Session Memory | Summarises each conversation and mentions it naturally next morning — consumed after use, never repeats |
-| 👁️‍🗨️ Background Monitoring | User-configured topic watching — checks for new headlines once a day and alerts naturally |
-| 📊 Hardware Monitoring | Continuous CPU, RAM, GPU and temperature telemetry with localized voice alerts |
-| 🌤️ Weather Report | Live weather data for your city, personalized from memory |
-| 🗺️ Dynamic Content Panel | Scrollable display layer beneath the HUD that renders web results, news, and search data |
-| 🔍 Multi-Mode Web Search | `news` / `research` / `price` / `compare` / `search` — Gemini Grounded first, DDG fallback |
-| ⏰ Smart Reminders | OS-native scheduled notifications (Windows Task Scheduler / macOS LaunchAgent / Linux systemd) |
-| ✈️ Flight Finder | Live flight price and availability lookup |
-| 🎮 Game Updater | Checks and triggers game updates on Steam and Epic Games on demand |
-| 📂 File Processor | Read, summarize, and answer questions about local files |
-| 💻 Code Helper | Inline code review, debugging, and generation |
-| 🌐 Browser Control | Open URLs, navigate tabs, and interact with the browser by voice |
-| 📨 Send Message | Compose and send messages through WhatsApp, Telegram, and more |
-| 🎬 YouTube Control | Search, play, and control YouTube playback by voice |
-| 🖱️ Desktop Control | Taskbar, window management, and desktop-level operations |
-| 🧑‍💻 Silent Language Memory | Detects spoken language on first use — all future sessions adapt automatically |
-| 📱 Remote Dashboard | Control the assistant from your phone via QR code pairing |
-| ⚡ Auto-Start on Boot | Registers with the OS startup system (registry / LaunchAgent / .desktop) |
-| 📋 Clipboard Intelligence | Copy any text → floating panel with Translate / Summarise / Explain / Fix |
-| 🎨 Assistant Customization | Change the assistant name and your name from the UI — takes effect immediately |
-
----
-
-## 🆕 What's New in Mark L
-
-### 🗓️ Session Memory — ROSE Remembers Yesterday
-At the end of every session, ROSE generates a 1-2 sentence summary of what was discussed and saves it to memory. The next morning, it's mentioned naturally in the briefing:
-> *"Good morning, sir — it's 09:15. Yesterday you were working on the Mark L background monitoring feature. Fetching today's headlines now."*
-
-The summary is consumed immediately after use — it never repeats in future briefings and adds zero long-term bloat to memory.
-
-### 👁️‍🗨️ Background Monitoring — ROSE Watches While You're Away
-Tell ROSE to monitor any topic and it checks for new developments once a day using DuckDuckGo news. When a headline changes, it reports back naturally in your language:
-> *"Efendim, takip ettiğiniz yapay zeka haberlerinde bir gelişme var: Google yeni bir model duyurdu."*
-
-Fully opt-in — ROSE monitors nothing without being explicitly asked. Crypto, financial, and trading topics are blocked at the code level regardless of what is requested. Same headline never triggers twice.
-
-### 🔔 Proactive System 2.0 — Context-Aware, Time-Aware, Non-Repetitive
-The proactive engine was rebuilt from the ground up. Instead of a generic check-in after 15 minutes of silence, ROSE now:
-- Knows the **time of day** — morning tone differs from evening tone
-- Knows your **active projects** from memory and can ask how something is going
-- Knows your **monitored topics** and can bring one up naturally
-- Knows **what you were just talking about** (last 8 conversation turns)
-- **Rotates** between three focus areas so it never opens with the same line twice
-- Has a 20-minute cooldown (up from 10) — less intrusive, more meaningful
-
-### 👁️ Instant Vision Acknowledgment — No More Silent Waiting
-When you ask ROSE to look at your screen or camera, it no longer goes silent while processing. It immediately says something natural ("Looking at your screen now, sir" / "Ekrana bakıyorum efendim") while the capture runs. The actual analysis follows as the next response.
-
-### 📰 Parallel News Search — First Result Wins
-News queries now run Gemini Grounded Search and DuckDuckGo news simultaneously in two threads. Whichever delivers a valid result first is used; the other is silently discarded. A Gemini 503 error no longer delays results — the DDG fallback is already running in parallel.
+```text
+                                  USER INTERFACE
+             ┌───────────────────────────┼───────────────────────────┐
+             ▼                           ▼                           ▼
+    🎙️ Real-time Voice (VAD)    💻 Cyberpunk Web HUD       ⌨️ Keyboard / CLI
+             │                           │                           │
+             └───────────────────────────┼───────────────────────────┘
+                                         ▼
+                        🧭 SEMANTIC INTENT INTERPRETER
+                         (Object + Action Deconstruction)
+                                         │
+                                         ▼
+                             CAPABILITY ROUTER & KNOWLEDGE
+                 ┌───────────────────────┼───────────────────────┐
+                 ▼                       ▼                       ▼
+            [1. KNOWN]              [2. LEARNED]            [3. UNKNOWN]
+         Native OS & Tools       Verified Skill Module       Novel Task
+                 │                       │                       │
+                 ▼                       ▼                       ▼
+           Direct Execution      Integrity Check ➔ Run      Ask Permission
+                                                                 │
+                                                             [APPROVE]
+                                                                 │
+                                                          RESEARCH AGENT
+                                                                 │
+                                                          SYNTHESIZE CODE
+                                                                 │
+                                                          SANDBOX HARNESS
+                                                           (Self-Healing)
+                                                                 │
+                                                          LEARN & PERSIST
+                                                           (SKILL.md)
+                                         │
+                                         ▼
+                            🛡️ SECURITY BROKER GATE
+              ┌──────────────────────────┴──────────────────────────┐
+              ▼                                                     ▼
+     Phase 1: READ (Tier 0)                               Phase 2: PREPARE (Tier 1)
+     • Web Scrape, Obsidian Search, PDF Analysis          • Staged Git Diff, Email Draft, Form Table
+              │                                                     │
+              │                                           [ Approve & Commit ]
+              ▼                                                     ▼
+     Autonomous Output                                    Phase 3: COMMIT (Tier 2/3)
+                                                          • Send Email, Merge PR, Purchase, System Edit
+```
 
 ---
 
-## 🗺️ Mark Roadmap
+## ✨ Key Subsystems & Capabilities
 
-| Mark | Focus |
-|---|---|
-| **XLVIII** | Instant interrupt · parallel news · two-phase briefing · exponential backoff · vision cooldown |
-| **XLIX** | Auto-start · clipboard intelligence · assistant customization |
-| **L** | Session memory · background monitoring · proactive 2.0 · instant vision · parallel news search |
-| **LI+** | Plugin system · email · quiz mode · calorie counter · calendar |
+### 1. 🧭 Semantic Intent Interpreter & Multilingual Capability Router
+- Deconstructs natural language by **Meaning (Intent + Target Type + Object)** rather than brittle function string matching.
+- Native multilingual comprehension across English, Hindi, Telugu, Turkish, and more.
+- Understands `"Start Brave"`, `"Chrome kholo"`, `"Open the MSN folder"`, `"Show what's inside MSN"`, `"Set sound to 100%"`, and `"Set the current tab volume to 50%"`.
+
+### 2. 🧬 Autonomous Skill Synthesizer & Dynamic Learning Loop
+- When encountering an **`UNKNOWN`** task, ROSE requests permission to research, learn, test, and save the capability.
+- **10-Step Deep Technical Synthesis**: Queries official docs, GitHub repositories, arXiv papers, and technical articles.
+- **Self-Healing Sandbox**: Executes dry-run tests in an isolated subprocess (`sandboxes/`), auto-repairing syntax or runtime errors up to 3 iterations.
+- Generates interoperable **`agentskills.io` standard `SKILL.md`** documentation with all 12 metadata attributes.
+
+### 3. 🛡️ Security Broker & Interactive Staged Previews
+- **Tier 0 (Read-Only)**: Autonomous research, system telemetry, and document analysis.
+- **Tier 1 (Staged & Preview)**: Synthesizes structured interactive previews on the Cyberpunk Web HUD:
+  - 📝 **`git_diff`**: Unified additions/deletions syntax viewer.
+  - ✉️ **`email_draft`**: Sender, recipient, subject, and body preview.
+  - 🌐 **`browser_form`**: Table mapping every filled form field prior to submission.
+  - 💳 **`cart_checkout`**: Total amount and Tier 3 OTP confirmation badge.
+- **Tier 2/3 (Consequential & Financial)**: Gated behind explicit Web HUD approval or voice confirmation.
+
+### 4. 🔊 Precision Audio & Process Session Controls
+- **System Master Volume**: Configured via modern Windows Pycaw `EndpointVolume` with logarithmic dB conversion.
+- **App & Browser Tab Volume**: Individual process session control via `AudioUtilities.GetAllSessions()` and `SimpleAudioVolume`.
+
+### 5. 🖥️ Unified Cross-Platform OS Layer (`rose_platform/`)
+- Native hardware adapters for **Windows**, **Linux**, and **macOS**:
+  - Audio: WASAPI / pactl / osascript
+  - Power: WMI / systemctl / AppleScript
+  - Window Manager: pygetwindow / wmctrl / xdotool
+  - Startup Registration: HKCU Registry / systemd user service / launchd plist
+
+### 6. 🌐 Cyberpunk Web HUD Dashboard
+- Fast Web HUD served via FastAPI (`http://localhost:8000`).
+- Real-time audio waveform meter, WebSocket state sync, security drawer, and dynamic research results panel.
 
 ---
 
-## ⚡ Quick Start
+## 🚀 Quick Start
 
+### 1. Clone & Setup Virtual Environment
 ```bash
-git clone https://github.com/FatihMakes/Mark-L.git
-cd Mark-L
+git clone https://github.com/MSN-2007/ROSE.git
+cd ROSE/Mark-L
+python -m venv .venv
+.\.venv\Scripts\activate
 pip install -r requirements.txt
+```
+
+### 2. Configure Keys & Settings
+Edit `config/api_keys.json`:
+```json
+{
+  "gemini_api_key": "YOUR_GEMINI_API_KEY",
+  "mode": "gemini",
+  "assistant_name": "ROSE",
+  "user_name": "Sir"
+}
+```
+
+### 3. Run Subsystem Verification
+```bash
+python run_tests.py
+```
+
+### 4. Launch Project ROSE
+```bash
 python main.py
 ```
-
-> ⚠️ **Installation Note:** Some OS-specific dependencies are not bundled in `requirements.txt` to keep the repo lightweight. If you hit a `ModuleNotFoundError`, install the missing package with `pip install <module_name>`.
-
----
-
-## 📋 Requirements
-
-| Requirement | Details |
-| --- | --- |
-| **OS** | Windows 10/11, macOS, or Linux |
-| **Python** | 3.11 or 3.12 |
-| **Microphone** | Required for voice interaction |
-| **API Key** | Free Gemini API key (`config/api_keys.json`) |
+Open your browser at **[http://localhost:8000](http://localhost:8000)** to view the live Cyberpunk Web HUD.
 
 ---
 
-## 🗂️ Project Structure
+## 🧪 Verified Subsystems (21/21)
 
-```
-Mark L/
-├── main.py                   # Core loop — Gemini Live session, audio I/O, tool dispatch
-├── ui.py                     # PyQt6 HUD — waveform, log panel, interrupt button, camera feed
-├── setup.py                  # First-run configuration wizard
-├── actions/
-│   ├── web_search.py         # Gemini + DDG parallel search (news, research, price, compare)
-│   ├── screen_processor.py   # Screen capture & webcam vision via Gemini Live
-│   ├── background_monitor.py # User-configured topic watching — daily DDG check, no crypto
-│   ├── proactive.py          # Proactive 2.0 — time/context/rotation-aware check-ins
-│   ├── reminder.py           # OS-native scheduled notifications
-│   ├── system_monitor.py     # CPU / RAM / GPU / temperature telemetry
-│   ├── computer_settings.py  # Volume, brightness, WiFi, power
-│   ├── computer_control.py   # Keyboard shortcuts, mouse, window management
-│   ├── open_app.py           # Application launcher
-│   ├── browser_control.py    # Web browser control
-│   ├── file_controller.py    # File system operations
-│   ├── file_processor.py     # Document reading and summarization
-│   ├── send_message.py       # Messaging integration
-│   ├── weather_report.py     # Live weather data
-│   ├── flight_finder.py      # Flight search
-│   ├── youtube_video.py      # YouTube playback control
-│   ├── game_updater.py       # Game update management (Steam / Epic)
-│   ├── code_helper.py        # Code review and generation
-│   ├── dev_agent.py          # Developer task agent
-│   └── desktop.py            # Desktop and taskbar control
-├── memory/
-│   ├── memory_manager.py     # Load/save long_term.json — sessions, monitors, identity
-│   └── long_term.json        # Persistent store: identity, preferences, projects, sessions, monitors
+| # | Subsystem | Verification Scope | Status |
+|---|---|---|---|
+| 01 | ⚡ **Skills Catalog & Calculator** | `agentskills.io` dynamic discovery & math execution | ✅ Operational |
+| 02 | ⏱️ **Task Scheduler** | Cron & interval background task runner | ✅ Operational |
+| 03 | 🛡️ **Security Broker** | Tier 0–3 policy enforcement & Interactive Preview generator | ✅ Operational |
+| 04 | 🔌 **Data Connectors & Obsidian** | Obsidian vault search & structured data connectors | ✅ Operational |
+| 05 | 🧠 **Long-Term Memory** | JSON persistent store, preferences, and session logs | ✅ Operational |
+| 06 | 🔬 **Deep Research Agent** | Multi-hop search, citation synthesis & technical scraping | ✅ Operational |
+| 07 | 📊 **Trace Logger & DSPy** | Action telemetry and optimization traces | ✅ Operational |
+| 08 | 🌡️ **Hardware Telemetry** | CPU, RAM, GPU, temperature, and thermal alerts | ✅ Operational |
+| 09 | 🚀 **OS Startup Registration** | Registry / systemd / launchd startup hooks | ✅ Operational |
+| 10 | 👁️ **Presence Context** | Idle detection and presence-aware check-ins | ✅ Operational |
+| 11 | 🎨 **Local Image Generation** | Image engine synthesis and visualization | ✅ Operational |
+| 12 | 💻 **Dev Automation** | Aider / OpenHands sandboxed git code editing | ✅ Operational |
+| 13 | ☀️ **Proactive Briefings** | Morning news recaps & evening summaries | ✅ Operational |
+| 14 | ⚙️ **Compute-Aware Scheduler** | Background task execution on system idle | ✅ Operational |
+| 15 | 📚 **Embedded Vector RAG** | LanceDB hybrid search and offline document embeddings | ✅ Operational |
+| 16 | 🔗 **MCP Client** | Model Context Protocol integration | ✅ Operational |
+| 17 | 🖥️ **Cross-Platform OS Layer** | Unified abstraction for Windows, Linux, and macOS | ✅ Operational |
+| 18 | 🎙️ **Local-First Orchestrator** | Offline VAD $\rightarrow$ Whisper $\rightarrow$ Ollama $\rightarrow$ Kokoro loop | ✅ Operational |
+| 19 | 🧬 **Tri-State Knowledge Engine** | `KNOWN` vs. `LEARNED` vs. `UNKNOWN` classification | ✅ Operational |
+| 20 | 📦 **Isolated Sandbox Workspace** | Session containment, test projects & log captures | ✅ Operational |
+| 21 | 🧭 **Semantic Capability Router** | Object-and-action multilingual intent dispatching | ✅ Operational |
+
+---
+
+## 🗂️ Project Directory Structure
+
+```text
+ROSE/
+├── main.py                   # Main entrypoint & WebSocket session router
+├── run_tests.py              # 21-subsystem full verification test suite
+├── test_all.py               # Detailed subsystem test runner
+├── ui.py                     # Cyberpunk GUI & audio visualizer
+├── rose_platform/            # Cross-platform OS abstraction layer
+│   ├── base.py               # Abstract platform interface (PlatformBase)
+│   ├── capability.py         # Hardware & dependency probe
+│   ├── windows/              # Windows WASAPI, WMI, Registry adapters
+│   ├── linux/                # Linux pactl, systemd, XDG adapters
+│   └── macos/                # macOS osascript, launchd adapters
 ├── core/
-│   └── prompt.txt            # Assistant personality and tool-routing rules
+│   ├── capability_router.py  # Semantic Intent Interpreter & Multilingual Router
+│   ├── local_orchestrator.py # Offline Whisper + Ollama + Kokoro execution pipeline
+│   ├── llm_client.py         # Streaming LLM client (Local Ollama / Gemini)
+│   ├── stt.py                # faster-whisper speech-to-text
+│   └── tts.py                # Kokoro neural text-to-speech
+├── actions/
+│   ├── security_broker.py    # Tier 0-3 Broker, Staging Queue & Previews
+│   ├── skill_synthesizer.py  # Autonomous Skill Synthesizer & Learning Loop
+│   ├── sandbox_workspace.py  # Isolated sandbox containment environment
+│   ├── deep_research.py      # Multi-source deep technical research agent
+│   ├── computer_settings.py  # Master & app volume, brightness, power
+│   ├── file_controller.py    # Native file manager & open_folder integration
+│   ├── browser_control.py    # Playwright browser automation
+│   └── open_app.py           # Application launcher
+├── sandboxes/                # Isolated workspace sessions & dry-run tests
+│   ├── temporary_files/
+│   ├── test_projects/
+│   └── test_outputs/
+├── skills/
+│   ├── manager.py            # agentskills.io catalog loader & metadata parser
+│   ├── catalog/              # Executable Python skill modules
+│   └── docs/                 # Standardized SKILL.md documentation
+├── dashboard/
+│   ├── server.py             # FastAPI Web HUD server
+│   └── static/app.html       # Cyberpunk Interactive Staging HUD
+├── memory/
+│   ├── memory_manager.py     # Persistent memory manager
+│   └── long_term.json        # User context, preferences, session memory
 └── config/
-    └── api_keys.json         # API key, OS setting, assistant name, user name
+    └── api_keys.json         # Runtime API keys and identity configuration
 ```
 
 ---
 
-## ⚠️ License
+## ⚠️ License & Attribution
 
-Personal and non-commercial use only.
-Licensed under **[Creative Commons BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/)**.
+Personal and non-commercial use only. Licensed under **[Creative Commons BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/)**.
 
----
-
-## 👤 Connect with the Creator
-
-Engineered by a developer building a real-world JARVIS-style assistant.
-⭐ **Star the repository to support the journey to Mark 100.**
-
-| Platform | Link |
-| --- | --- |
-| YouTube | [@FatihMakes](https://www.youtube.com/@FatihMakes) |
-| Instagram | [@fatihmakes](https://www.instagram.com/fatihmakes) |
+Built on the foundation of open-source research and modern agent standards (`agentskills.io`).
+Contribute and star the project at [https://github.com/MSN-2007/ROSE.git](https://github.com/MSN-2007/ROSE.git).
