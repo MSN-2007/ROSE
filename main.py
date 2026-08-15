@@ -1680,7 +1680,7 @@ class JarvisLive:
                 traceback.print_exc()
 
                 # Model deprecated / unavailable / invalid API key -> Auto-fallback to Ollama
-                if any(k in err_str for k in ("no longer available", "NOT_FOUND", "API key not valid", "1007", "ResourceExhausted")):
+                if any(k in err_str for k in ("no longer available", "NOT_FOUND", "API key not valid", "1007", "1008", "bidiGenerateContent", "policy violation", "ResourceExhausted")):
                     self.ui.write_log("SYS: Cloud Gemini unavailable — routing to local Ollama engine.")
                     print("[ROSE] Cloud Gemini unavailable — falling back to local Ollama...")
                     await self._run_local()
