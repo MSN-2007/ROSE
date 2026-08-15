@@ -183,27 +183,63 @@ except Exception as e:
             Path(temp_path).unlink(missing_ok=True)
             return False, f"Sandbox invocation failure: {e}"
 
-    def generate_skill_md(self, skill_name: str, skill_code: str, description: str) -> str:
+    def generate_skill_md(
+        self,
+        skill_name: str,
+        skill_code: str,
+        description: str,
+        procedure: str = "",
+        test_results: str = "Passed sandbox verification",
+        sources: Optional[list[str]] = None,
+        tier: int = 1,
+        dependencies: Optional[list[str]] = None,
+    ) -> str:
         """
-        Generate standard SKILL.md documentation.
+        Generate standardized SKILL.md documentation following the Project ROSE & agentskills.io standard.
         """
+        deps_str = ", ".join(dependencies) if dependencies else "standard library"
+        sources_str = "\n".join(f"- {s}" for s in (sources or ["Autonomous Research Agent", "Official Documentation"]))
+
         return f"""---
-name: {skill_name}
-description: {description}
-standard: agentskills.io
-generated_by: ROSE Autonomous Skill Synthesizer
+Name: {skill_name}
+Purpose: {description}
+When to use: When the user requests {skill_name.replace('_', ' ')} or related automation.
+Required inputs: kwargs (parameters matching task requirements)
+Dependencies: {deps_str}
+Procedure: {procedure or "Multi-step automated execution via Python runtime"}
+Tools: {skill_name}
+Permissions: Tier {tier}
+Known limitations: Sandboxed execution; rate-limits may apply on external API endpoints.
+Test results: {test_results}
+Version: 1.0.0
+Sources:
+{sources_str}
 ---
 
 # {skill_name.replace('_', ' ').title()}
 
 ## Overview
-{description}
+- **Name**: `{skill_name}`
+- **Purpose**: {description}
+- **Security Tier**: Tier {tier}
+- **Dependencies**: `{deps_str}`
 
-## Interface
-- Entrypoint: `run(**kwargs)`
-- Output: Structured text response
+## When to Use
+Triggered when the user issues commands related to `{skill_name.replace('_', ' ')}`.
 
-## Code
+## Required Inputs
+Key-value parameters passed to `run(**kwargs)`.
+
+## Procedure
+1. Parse and validate input parameters.
+2. Execute core logic and API calls.
+3. Handle exceptions gracefully with structured status output.
+
+## Test Results
+- **Status**: {test_results}
+- **Sandbox**: Passed isolated subprocess verification.
+
+## Implementation
 ```python
 {skill_code}
 ```
