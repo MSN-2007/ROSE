@@ -102,12 +102,19 @@ def volume_set(value: int):
             from pycaw.pycaw import AudioUtilities
 
             device = AudioUtilities.GetSpeakers()
-            if hasattr(device, "volume_percent"):
-                device.volume_percent = value
-            elif hasattr(device, "EndpointVolume"):
-                device.EndpointVolume.SetMasterVolumeLevelScalar(value / 100.0, None)
+            volume = device.EndpointVolume
+
+            min_db, max_db, _ = volume.GetVolumeRange()
+
+            if value == 0:
+                volume.SetMute(1, None)
             else:
-                raise AttributeError("AudioDevice has neither volume_percent nor EndpointVolume")
+                volume.SetMute(0, None)
+
+                # Convert 0-100% into the actual endpoint's dB range.
+                db = min_db + (max_db - min_db) * (value / 100.0)
+
+                volume.SetMasterVolumeLevel(db, None)
 
             print(f"[Settings] Windows volume set to {value}%")
             return
@@ -126,7 +133,12 @@ def volume_set(value: int):
 
     else:
         subprocess.run(
-            ["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{value}%"],
+            [
+                "pactl",
+                "set-sink-volume",
+                "@DEFAULT_SINK@",
+                f"{value}%",
+            ],
             capture_output=True,
             check=False,
         )
