@@ -137,12 +137,18 @@ class LocalOrchestrator:
     def _build_tts_player(self) -> TTSPlayer:
         engine_name = self._config.get("tts_engine", "kokoro").lower()
         if engine_name == "kokoro":
-            voice  = self._config.get("tts_voice", "af_heart")
-            speed  = float(self._config.get("tts_speed", 1.0))
-            engine = KokoroTTSEngine(voice=voice, speed=speed)
-        else:  # edgetts fallback
-            voice  = self._config.get("tts_voice", "en-GB-SoniaNeural")
-            engine = EdgeTTSEngine(voice=voice)
+            try:
+                voice  = self._config.get("tts_voice", "af_heart")
+                speed  = float(self._config.get("tts_speed", 1.0))
+                engine = KokoroTTSEngine(voice=voice, speed=speed)
+                return TTSPlayer(engine)
+            except Exception as e:
+                print(f"[LOCAL] Kokoro not available ({e}) — falling back to EdgeTTS.")
+        
+        voice = self._config.get("tts_voice", "en-GB-SoniaNeural")
+        if voice == "af_heart":
+            voice = "en-GB-SoniaNeural"
+        engine = EdgeTTSEngine(voice=voice)
         return TTSPlayer(engine)
 
     # ── UI helpers ───────────────────────────────────────────────────────────
@@ -227,84 +233,135 @@ class LocalOrchestrator:
 
     async def _handle_turn(self, transcript: str) -> None:
         """
-        One full user-turn:  transcript → LLM (streaming) → TTS + tool calls.
+        One full user-turn: transcript → Local Model Adapter → Tool Execution → TTS + Telemetry.
         """
+        transcript = transcript.strip()
+        if not transcript:
+            return
+
         self._log(f"[STT] {transcript}")
         self._set_state("THINKING")
 
-        # Build message list
-        messages: list[dict] = [
-            {"role": "system", "content": self._system_prompt},
-            *self._history,
-            {"role": "user", "content": transcript},
-        ]
+        url, model = get_llm_settings()
+        t0 = time.time()
 
-        assistant_reply = ""
-        tool_calls_done: list[dict] = []
+        system_prompt = """You are ROSE, an AI desktop assistant.
+Convert the user request into a structured JSON action if a computer action is needed, otherwise answer naturally.
+You MUST output ONLY valid JSON matching this schema:
+{
+  "action": "create_folder" | "open_folder" | "open_app" | "navigate_website" | "set_volume" | "system_status" | "none",
+  "parameters": { ... },
+  "reply": "verbal confirmation to speak to the user"
+}
+Examples:
+User: "Create folder called KK"
+Response: {"action": "create_folder", "parameters": {"path": "KK"}, "reply": "Creating folder KK for you."}
+
+User: "Open Brave"
+Response: {"action": "open_app", "parameters": {"app_name": "Brave"}, "reply": "Opening Brave."}
+
+User: "Open YouTube from Brave" / "Open YouTube in Brave"
+Response: {"action": "navigate_website", "parameters": {"browser": "Brave", "url": "https://youtube.com"}, "reply": "Opening YouTube in Brave."}
+
+User: "Set volume to 50%"
+Response: {"action": "set_volume", "parameters": {"level": 50}, "reply": "Setting volume to 50%."}
+
+User: "Can you hear me?"
+Response: {"action": "none", "parameters": {}, "reply": "Yes, I hear you clearly. What can I do for you?"}
+"""
+
+        action_name = "none"
+        params = {}
+        reply_text = ""
+        in_tokens = len(transcript.split()) * 4 + 300
+        out_tokens = 50
 
         try:
-            for chunk in call_llm_stream(messages, tools=self._tools or None):
-                if chunk["type"] == "sentence":
-                    sentence = chunk["text"]
-                    assistant_reply += " " + sentence
-                    self._speak_text(sentence)
-
-                elif chunk["type"] == "done":
-                    assistant_reply = chunk.get("content", assistant_reply).strip()
-                    tool_calls_done = chunk.get("tool_calls", [])
+            import requests
+            resp = await asyncio.to_thread(
+                requests.post,
+                f"{url}/api/generate",
+                json={
+                    "model": model,
+                    "prompt": f"User: {transcript}",
+                    "system": system_prompt,
+                    "format": "json",
+                    "stream": False,
+                },
+                timeout=30,
+            )
+            dt = time.time() - t0
+            raw = resp.json().get("response", "{}")
+            parsed = json.loads(raw)
+            action_name = parsed.get("action", "none")
+            params = parsed.get("parameters", {})
+            reply_text = parsed.get("reply", "")
+            out_tokens = len(raw.split()) * 4
 
         except Exception as e:
-            err_msg = f"LLM error: {e}"
-            self._log(f"ERR: {err_msg}")
-            self._speak_text("I ran into a problem with the local model. Please check Ollama.")
-            return
+            dt = time.time() - t0
+            self._log(f"ERR LLM Adapter: {e}")
+            reply_text = "I ran into an issue connecting to the local model."
 
-        # ── Execute any tool calls ────────────────────────────────────────
-        for tc in tool_calls_done:
-            fn   = tc.get("function", {})
-            name = fn.get("name", "")
-            args = fn.get("arguments", {})
-            if isinstance(args, str):
-                try:
-                    args = json.loads(args)
-                except Exception:
-                    args = {}
-
-            if not name:
-                continue
-
-            self._log(f"[TOOL] {name}({args})")
-            self._set_state("THINKING")
+        # ── Execute Tool if Action was Detected ──────────────────────────────
+        tool_result = None
+        if action_name and action_name != "none":
+            self._log(f"[INTENT] action={action_name} params={params}")
             try:
-                result = await self._tool_cb(name, args)
+                if action_name in ("create_folder", "open_folder"):
+                    p = params.get("path") or params.get("folder") or "new_folder"
+                    act = "create_folder" if action_name == "create_folder" else "open_folder"
+                    tool_result = await self._tool_cb("file_controller", {"action": act, "path": p})
+
+                elif action_name == "open_app":
+                    app_n = params.get("app_name") or params.get("name") or "Brave"
+                    tool_result = await self._tool_cb("open_app", {"name": app_n})
+
+                elif action_name == "navigate_website":
+                    browser = params.get("browser", "Brave")
+                    site_url = params.get("url", "https://youtube.com")
+                    # Open browser if needed and launch URL
+                    tool_result = await self._tool_cb("open_app", {"name": browser})
+                    import webbrowser
+                    webbrowser.open(site_url)
+                    tool_result = f"Opened {site_url} in {browser}"
+
+                elif action_name == "set_volume":
+                    lvl = params.get("level", 50)
+                    tool_result = await self._tool_cb("set_volume", {"level": int(lvl)})
+
+                elif action_name == "system_status":
+                    tool_result = await self._tool_cb("system_status", {})
+
+                if tool_result:
+                    self._log(f"[RESULT] {tool_result}")
+
             except Exception as exc:
-                result = f"Tool '{name}' failed: {exc}"
+                self._log(f"ERR Tool execution: {exc}")
 
-            # Feed result back to LLM for a natural-language follow-up
-            follow_messages = [
-                {"role": "system",    "content": self._system_prompt},
-                *self._history,
-                {"role": "user",      "content": transcript},
-                {"role": "assistant", "content": assistant_reply or f"[called {name}]"},
-                {"role": "tool",      "content": str(result), "name": name},
-            ]
-            try:
-                for chunk in call_llm_stream(follow_messages):
-                    if chunk["type"] == "sentence":
-                        self._speak_text(chunk["text"])
-                        assistant_reply += " " + chunk["text"]
-                    elif chunk["type"] == "done":
-                        assistant_reply = (chunk.get("content") or assistant_reply).strip()
-            except Exception as e:
-                self._log(f"ERR follow-up LLM: {e}")
+        # ── Record Real-Time Model Telemetry ─────────────────────────────────
+        try:
+            from core.model_telemetry import ModelTelemetryManager
+            ModelTelemetryManager().record_request(
+                provider="Ollama",
+                model=model,
+                route="LOCAL DEFAULT",
+                routing_reason="Local offline execution",
+                input_tokens=in_tokens,
+                output_tokens=out_tokens,
+                latency_s=dt,
+                success=True,
+            )
+        except Exception:
+            pass
 
-        # ── Update conversation history (keep last 20 turns to avoid bloat) ──
-        self._history.append({"role": "user",      "content": transcript})
-        self._history.append({"role": "assistant", "content": assistant_reply.strip()})
-        if len(self._history) > 40:
-            self._history = self._history[-40:]
+        # ── Speak & Display Result ───────────────────────────────────────────
+        if not reply_text:
+            reply_text = f"Action {action_name} executed." if tool_result else "Ready."
 
-    # ── Main run loop ────────────────────────────────────────────────────────
+        self._log(f"[ROSE] {reply_text}")
+        self._speak_text(reply_text)
+        self._set_state("LISTENING")
 
     async def run(self) -> None:
         """

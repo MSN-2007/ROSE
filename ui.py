@@ -2079,7 +2079,7 @@ class MainWindow(QMainWindow):
         self._customize_overlay: CustomizeOverlay | None = None
 
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self.setWindowFlags(self.windowFlags())
+        self.setWindowOpacity(0.94)
 
         central = QWidget()
         central.setStyleSheet(f"background: {C.BG};")
