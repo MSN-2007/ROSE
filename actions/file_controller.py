@@ -13,18 +13,26 @@ except ImportError:
 
 _OS = platform.system()  # "Windows" | "Darwin" | "Linux"
 
-_SAFE_ROOTS: list[Path] = [
-    Path.home(),
-]
+_BLOCKED_SYSTEM_ROOTS: set[Path] = {
+    Path(os.environ.get("SystemRoot", "C:\\Windows")).resolve(),
+    Path(os.environ.get("ProgramFiles", "C:\\Program Files")).resolve(),
+    Path(os.environ.get("ProgramFiles(x86)", "C:\\Program Files (x86)")).resolve(),
+    Path(os.environ.get("ProgramData", "C:\\ProgramData")).resolve(),
+} if _OS == "Windows" else {
+    Path("/etc"), Path("/var"), Path("/usr"), Path("/bin"), Path("/sbin"), Path("/boot"), Path("/sys"), Path("/proc")
+}
 
 def _is_safe_path(target: Path) -> bool:
-    """Verilen path _SAFE_ROOTS içinde mi? Değilse işlemi reddet."""
+    """Blocks write/delete/create in critical OS system directories while allowing user/workspace storage."""
     try:
         resolved = target.resolve()
-        return any(
-            resolved == root.resolve() or resolved.is_relative_to(root.resolve())
-            for root in _SAFE_ROOTS
-        )
+        for blocked in _BLOCKED_SYSTEM_ROOTS:
+            try:
+                if resolved == blocked or resolved.is_relative_to(blocked):
+                    return False
+            except Exception:
+                continue
+        return True
     except Exception:
         return False
 
@@ -107,6 +115,11 @@ def _resolve_path(raw: str) -> Path:
             return _get_downloads() / raw_str
         if (_get_documents() / raw_str).exists():
             return _get_documents() / raw_str
+
+        # If it's a single relative name, default to Desktop (or active last_folder)
+        if ctx.last_folder and Path(ctx.last_folder).is_dir():
+            return Path(ctx.last_folder) / raw_str
+        return _get_desktop() / raw_str
 
     return p
 
