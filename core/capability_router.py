@@ -88,11 +88,16 @@ class CapabilityRouter:
         self.register("restart", "computer", self._exec_restart)
         self.register("shutdown", "computer", self._exec_shutdown)
 
+        # 6. Web & News Search
+        self.register("search_news", "topic", self._exec_search_news)
+        self.register("search_news", "unknown", self._exec_search_news)
+        self.register("search", "web", self._exec_search_web)
+
     # ── Fast-path Rule-Based Semantic Extraction ──────────────────────────────
 
     def interpret_rule_based(self, utterance: str) -> Optional[SemanticRequest]:
         """Ultra-fast regex & keyword extraction for common multilingual phrases."""
-        text = utterance.strip()
+        text = str(utterance or "").strip().rstrip(".!?").strip()
         lower = text.lower()
 
         # Extract percentage/numbers if present
@@ -160,13 +165,13 @@ class CapabilityRouter:
         if "folder" in lower or "klasor" in lower or "directory" in lower:
             if any(w in lower for w in ("close", "shut", "exit", "band karo", "kapat")):
                 target = close_folder_match.group(1).strip() if close_folder_match else "desktop"
+                target = re.sub(r"^(?:the\s+|folder\s+)", "", target).strip()
                 return SemanticRequest("close", "folder", target=target, raw_utterance=text)
 
         # "Close Settings", "Close Brave", "Close Chrome", "Close Calculator", "Settings band karo", "Chrome kapat"
         close_app_match = re.search(r"^(?:close|shut|exit|stop|terminate|kill|band karo|kapat)\s+(?:the\s+)?([a-zA-Z0-9_\-\.\s]+?)(?:\s+app|\s+application)?$", lower)
         if close_app_match:
             app_target = close_app_match.group(1).strip()
-            # If target explicitly refers to ROSE, classify as ROSE_self
             if ROSEIdentity.is_rose_target_name(app_target):
                 return SemanticRequest("shutdown", "ROSE_self", target="ROSE", raw_utterance=text)
             return SemanticRequest("close", "application", target=app_target, raw_utterance=text)
@@ -184,18 +189,21 @@ class CapabilityRouter:
         if any(w in lower for w in ("inside", "contents", "what's in", "whats in", "files in", "kya hai", "listele")) or lower.startswith("list "):
             m = re.search(r"(?:inside|in|list)\s+(?:the\s+)?(?:folder\s+)?([a-zA-Z0-9_\-\.\s]+?)(?:\s+folder)?$", lower)
             target = m.group(1).strip() if m else "desktop"
+            target = re.sub(r"^(?:the\s+|folder\s+)", "", target).strip()
             return SemanticRequest("list", "folder", target=target, raw_utterance=text)
 
-        # 2. Creating folder: "Make me a folder called ROSE", "create folder XYZ"
+        # 2. Creating folder: "Make me a folder called ROSE", "create a folder called MSN", "create folder XYZ"
         if any(w in lower for w in ("create folder", "make folder", "new folder", "folder banao", "klasor olustur", "folder called")):
             m = re.search(r"(?:called|named|folder)\s+([a-zA-Z0-9_\-\.\s]+)$", lower)
-            target = m.group(1).strip() if m else "New_Folder"
-            return SemanticRequest("create", "folder", target=target, raw_utterance=text)
+            raw_t = m.group(1).strip() if m else "New_Folder"
+            raw_t = re.sub(r"^(?:a\s+)?(?:folder\s+)?(?:called\s+|named\s+)", "", raw_t).strip()
+            return SemanticRequest("create", "folder", target=raw_t.capitalize(), raw_utterance=text)
 
         # 3. Opening folder: "Open the MSN folder", "Bring up the ROSE folder", "open desktop"
         if "folder" in lower or "klasor" in lower or "directory" in lower or any(lower.endswith(w) for w in ("desktop", "downloads", "documents", "pictures", "music", "videos")):
             folder_match = re.search(r"(?:open|start|launch|bring up|go to|show|dikhao|kholo|ac)\s+(?:the\s+)?(?:folder\s+)?([a-zA-Z0-9_\-\.\s]+?)(?:\s+folder|\s+klasoru|\s+directory)?$", lower)
             target = folder_match.group(1).strip() if folder_match else "desktop"
+            target = re.sub(r"^(?:the\s+|folder\s+)", "", target).strip()
             return SemanticRequest("open", "folder", target=target, raw_utterance=text)
 
         # --- Applications Launch ---
@@ -209,6 +217,17 @@ class CapabilityRouter:
         app_rev = re.search(r"^([a-zA-Z0-9_\-\.\s]+)\s+(?:kholo|chalao|baslat|start karo|open karo)$", lower)
         if app_rev:
             return SemanticRequest("launch", "application", target=app_rev.group(1).strip(), raw_utterance=text)
+
+        # --- News & Web Search ---
+        # "Search the latest news about AI", "What's the latest NVIDIA news?", "Find today's NVIDIA updates", "Search today's agriculture news"
+        if "news" in lower or "haber" in lower or any(w in lower for w in ("latest developments", "updates on", "happening with")):
+            clean_topic = lower
+            for prefix in ("search the latest news about", "search latest news about", "search news about", "search news on", "search today's news about", "what's the latest news about", "whats the latest news about", "find today's updates on", "find latest news on", "look up recent news about", "search", "find", "what's the latest", "whats the latest", "what is the latest"):
+                if clean_topic.startswith(prefix):
+                    clean_topic = clean_topic[len(prefix):].strip()
+            clean_topic = re.sub(r"\s+(?:news|updates|developments|haberleri)$", "", clean_topic).strip()
+            clean_topic = re.sub(r"^(?:about|on|for|the|todays|today's)\s+", "", clean_topic).strip()
+            return SemanticRequest("search_news", "topic", target=clean_topic or "top world news", params={"time_range": "latest"}, raw_utterance=text)
 
         # --- Screen / System Actions ---
         if any(w in lower for w in ("screenshot", "screen capture", "ekran goruntusu")):
@@ -255,10 +274,10 @@ Decompose the user's natural language request (in ANY language) into a semantic 
 USER UTTERANCE: "{utterance}"
 
 ALLOWED INTENTS:
-launch, open, close, create, delete, list, read, write, set, increase, decrease, mute, unmute, screenshot, lock, restart, shutdown, search, unknown
+launch, open, close, create, delete, list, read, write, set, increase, decrease, mute, unmute, screenshot, lock, restart, shutdown, search_news, search, unknown
 
 ALLOWED TARGET TYPES:
-application, folder, file, system_volume, app_volume, browser_tab_volume, brightness, network_wifi, network_bluetooth, browser_url, screen, computer, unknown
+application, folder, file, system_volume, app_volume, browser_tab_volume, brightness, network_wifi, network_bluetooth, browser_url, screen, computer, topic, unknown
 
 Respond ONLY with valid JSON:
 {{
@@ -297,7 +316,7 @@ Respond ONLY with valid JSON:
 
         # Fallback intent matching
         for (i, t), h in self._handlers.items():
-            if i == req.intent.lower() and (t == req.target_type.lower() or req.target_type == "unknown"):
+            if i == req.intent.lower() and (t == req.target_type.lower() or req.target_type in ("unknown", "topic")):
                 return h(req)
 
         # Unknown capability: Hand off to Autonomous Skill Synthesizer / User Prompt
@@ -306,12 +325,14 @@ Respond ONLY with valid JSON:
     # ── Concrete Capability Executions ────────────────────────────────────────
 
     def _exec_open_app(self, req: SemanticRequest) -> str:
-        from actions.open_app import open_app
-        return open_app(parameters={"name": req.target, "action": "open"})
+        from core.app_resolver import AppController
+        res = AppController.launch(req.target)
+        return res.get("message", f"Opened {req.target}.")
 
     def _exec_close_app(self, req: SemanticRequest) -> str:
-        from actions.open_app import open_app
-        return open_app(parameters={"name": req.target, "action": "close"})
+        from core.app_resolver import AppController
+        res = AppController.close(req.target)
+        return res.get("message", f"Closed {req.target}.")
 
     def _exec_open_folder(self, req: SemanticRequest) -> str:
         from actions.file_controller import open_folder
@@ -414,6 +435,14 @@ Respond ONLY with valid JSON:
         from actions.computer_settings import shutdown_computer
         return shutdown_computer()
 
+    def _exec_search_news(self, req: SemanticRequest) -> str:
+        from actions.web_search import web_search
+        return web_search({"mode": "news", "query": req.target})
+
+    def _exec_search_web(self, req: SemanticRequest) -> str:
+        from actions.web_search import web_search
+        return web_search({"mode": "search", "query": req.target})
+
 
 _router = CapabilityRouter()
 
@@ -426,5 +455,20 @@ def get_capability_router() -> CapabilityRouter:
 def route_user_request(utterance_or_params: Any) -> str:
     """Main entrypoint for evaluating and executing a natural language request."""
     router = get_capability_router()
+
+    if isinstance(utterance_or_params, str):
+        text = utterance_or_params.strip()
+        # Check for multi-step chained requests
+        if any(sep in text.lower() for sep in (", and then ", ", and ", " and then ", " then ", "; ")):
+            parts = re.split(r",\s*and\s+then\s+|,?\s*and\s+then\s+|,?\s*then\s+|,\s*and\s+|;\s*", text, flags=re.IGNORECASE)
+            results = []
+            for part in parts:
+                p_clean = part.strip()
+                if p_clean:
+                    sem_req = router.interpret(p_clean)
+                    res = router.execute(sem_req)
+                    results.append(res)
+            return " ".join(results)
+
     semantic_req = router.interpret(utterance_or_params)
     return router.execute(semantic_req)

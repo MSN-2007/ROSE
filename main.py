@@ -682,7 +682,7 @@ class JarvisLive:
     def speak_error(self, tool_name: str, error: str):
         short = str(error)[:120]
         self.ui.write_log(f"ERR: {tool_name} — {short}")
-        self.speak(f"Sir, {tool_name} encountered an error. {short}")
+        self.speak(f"{tool_name} encountered an error. {short}")
 
     def _build_config(self) -> types.LiveConnectConfig:
         from datetime import datetime
@@ -709,10 +709,10 @@ class JarvisLive:
         )
 
         # Identity injection — overrides any hardcoded name in prompt.txt
-        _addr = (f"ADDRESS: Always call the user '{_user_name}'."
-                 if _user_name
-                 else "ADDRESS: When speaking English → say \"sir\". "
-                      "When speaking other languages, use natural polite forms. Never mix languages within a sentence.")
+        _addr = (f"ADDRESS: Call the user '{_user_name}'."
+                 if _user_name and _user_name.lower() != "sir"
+                 else "ADDRESS: Be direct, concise, and natural. Do NOT repeatedly call the user 'sir'. "
+                      "When speaking other languages, use natural polite forms.")
         identity_ctx = (
             f"[IDENTITY]\n"
             f"Your name is {self._asst_name}. "
@@ -1022,8 +1022,8 @@ class JarvisLive:
         time_str = now.strftime("%A, %B %d, %Y — %I:%M %p")
 
         _addr = (
-            f"ADDRESS: Always call the user '{_user_name}'." if _user_name
-            else "ADDRESS: When speaking English → say 'sir'. "
+            f"ADDRESS: Call the user '{_user_name}'." if _user_name and _user_name.lower() != "sir"
+            else "ADDRESS: Be direct, concise, and natural. Do NOT repeatedly call the user 'sir'. "
                  "When speaking other languages, use natural polite forms."
         )
         parts = [

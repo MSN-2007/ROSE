@@ -72,6 +72,18 @@ def _get_videos() -> Path:
 
 
 def _resolve_path(raw: str) -> Path:
+    raw_str = str(raw or "desktop").strip()
+    lower = raw_str.lower()
+
+    from core.app_resolver import get_execution_context
+    ctx = get_execution_context()
+
+    # 1. Check ExecutionContext for pronoun references ('it', 'this', 'inside it', 'in it')
+    if lower in ("it", "this", "that", "inside it", "in it", "current folder", "current", "the folder"):
+        if ctx.last_folder:
+            raw_str = ctx.last_folder
+            lower = raw_str.lower()
+
     shortcuts: dict[str, Path] = {
         "desktop":   _get_desktop(),
         "downloads": _get_downloads(),
@@ -81,10 +93,22 @@ def _resolve_path(raw: str) -> Path:
         "videos":    _get_videos(),
         "home":      Path.home(),
     }
-    lower = raw.strip().lower()
     if lower in shortcuts:
         return shortcuts[lower]
-    return Path(raw).expanduser()
+
+    p = Path(raw_str).expanduser()
+    if not p.is_absolute():
+        # Check if it exists under Desktop, Downloads, Documents, or last_folder
+        if ctx.last_folder and (Path(ctx.last_folder) / raw_str).exists():
+            return Path(ctx.last_folder) / raw_str
+        if (_get_desktop() / raw_str).exists():
+            return _get_desktop() / raw_str
+        if (_get_downloads() / raw_str).exists():
+            return _get_downloads() / raw_str
+        if (_get_documents() / raw_str).exists():
+            return _get_documents() / raw_str
+
+    return p
 
 def _format_size(b: int) -> str:
     for unit in ["B", "KB", "MB", "GB", "TB"]:
@@ -115,6 +139,9 @@ def list_files(path: str = "desktop", show_hidden: bool = False) -> str:
         if not target.is_dir():
             return f"Not a directory: {target}"
 
+        from core.app_resolver import get_execution_context
+        get_execution_context().record(action="list", target=str(target.resolve()), target_type="folder")
+
         items = []
         for item in sorted(target.iterdir()):
             if not show_hidden and item.name.startswith("."):
@@ -144,6 +171,8 @@ def create_file(path: str, name: str = "", content: str = "") -> str:
             return f"Access denied: {target}"
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
+        from core.app_resolver import get_execution_context
+        get_execution_context().record(action="create_file", target=str(target.resolve()), target_type="file")
         return f"File created: {target.name}"
     except Exception as e:
         return f"Could not create file: {e}"
@@ -156,6 +185,8 @@ def create_folder(path: str, name: str = "") -> str:
         if not _is_safe_path(target):
             return f"Access denied: {target}"
         target.mkdir(parents=True, exist_ok=True)
+        from core.app_resolver import get_execution_context
+        get_execution_context().record(action="create_folder", target=str(target.resolve()), target_type="folder")
         return f"Folder created: {target.name}"
     except Exception as e:
         return f"Could not create folder: {e}"
@@ -485,6 +516,9 @@ def open_folder(path: str) -> str:
             subprocess.Popen(["open", str(target)])
         else:
             subprocess.Popen(["xdg-open", str(target)])
+
+        from core.app_resolver import get_execution_context
+        get_execution_context().record(action="open_folder", target=str(target.resolve()), target_type="folder")
 
         return f"Opened folder: {target}"
 
