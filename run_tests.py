@@ -252,10 +252,34 @@ def run(**kwargs): return 'pong_isolated'
     f_target, f_type = ctx.resolve_pronoun("it")
     assert f_target == "MSN" and f_type == "folder"
 
-    print(f" [22/22] 🛡️ App Resolver, Context Tracking & Anti-Self-Closure Gate ({round((time.time()-t0)*1000, 1)}ms) -> OK")
+    print(f" [22/23] 🛡️ App Resolver, Context Tracking & Anti-Self-Closure Gate ({round((time.time()-t0)*1000, 1)}ms) -> OK")
+
+    # 23. Personality, Tone, Sarcasm & Conversational Engine
+    t0 = time.time()
+    from core.rose_personality import SarcasmEngine, ResponseFormatter, ConversationalState, PersonalityMode
+    p_state = ConversationalState()
+
+    # 1. Natural concise response
+    r_resp = ResponseFormatter.format_action_response("open_app", "Brave", True)
+    assert "Brave" in r_resp
+
+    # 2. Sarcasm detection after failure
+    p_state.record_turn("Task", "Failed", success=False, error="Error")
+    s_eval = SarcasmEngine.analyze_utterance("Wow, that worked perfectly.", p_state)
+    assert s_eval["is_sarcasm"] is True
+
+    # 3. Hyperbolic destructive sarcasm guard
+    s_guard = SarcasmEngine.analyze_utterance("Yeah, definitely delete my entire project.", p_state)
+    assert s_guard["is_sarcasm"] is True and s_guard["is_hyperbolic_destructive"] is True
+
+    # 4. Mode inference: Frustration -> Serious
+    mode_f = p_state.infer_mode("This stupid thing is broken and not working.")
+    assert mode_f == PersonalityMode.SERIOUS
+
+    print(f" [23/23] 🎭 ROSE Personality, Sarcasm & Conversational Tone Engine ({round((time.time()-t0)*1000, 1)}ms) -> OK")
 
     print("\n" + "=" * 70)
-    print(" ✅ ALL 22 SUBSYSTEMS FULLY VERIFIED & OPERATIONAL!")
+    print(" ✅ ALL 23 SUBSYSTEMS FULLY VERIFIED & OPERATIONAL!")
     print("=" * 70 + "\n")
 
 
