@@ -1,0 +1,305 @@
+"""
+actions/skill_synthesizer.py — ROSE Autonomous Skill Synthesizer & Learning Engine
+
+Implements the Dynamic Skill Synthesis & Learning Loop:
+1. Capability Check: Determines if ROSE already knows how to perform task X.
+2. Research: Gathers API docs, GitHub repos, and tutorials via Deep Research.
+3. Extraction & Generation: Synthesizes an agentskills.io standard Python module.
+4. Sandboxed Verification: Executes a dry-run in an isolated subprocess.
+5. Self-Healing / Repair: Automatically patches code if sandbox execution fails.
+6. Persistence: Saves verified skill to skills/catalog/<name>.py and generates SKILL.md.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+logger = logging.getLogger(__name__)
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+CATALOG_DIR = BASE_DIR / "skills" / "catalog"
+SKILLS_DIR = BASE_DIR / "skills"
+
+
+@dataclass
+class SynthesisResult:
+    ok: bool
+    skill_name: str
+    skill_file: Optional[str] = None
+    skill_md: Optional[str] = None
+    iterations: int = 1
+    error: Optional[str] = None
+    test_output: Optional[str] = None
+
+
+class SkillSynthesizer:
+    """Autonomous Learning Engine for dynamic skill discovery, synthesis, sandboxing, and persistence."""
+
+    def __init__(self) -> None:
+        CATALOG_DIR.mkdir(parents=True, exist_ok=True)
+
+    def knows_task(self, query: str) -> tuple[bool, Optional[str]]:
+        """
+        Check if ROSE already has an existing skill or tool that covers the requested task.
+        Returns (knows: bool, skill_or_tool_name: Optional[str]).
+        """
+        from skills.manager import list_skills
+        q_lower = query.lower()
+
+        # Check existing catalog skills
+        for s in list_skills():
+            name = s.get("name", "").lower()
+            desc = s.get("description", "").lower()
+            tags = [t.lower() for t in s.get("tags", [])]
+            if name in q_lower or any(t in q_lower for t in tags if len(t) > 3):
+                return True, s.get("id")
+            # Word overlap match
+            q_words = set(re.findall(r"\w+", q_lower))
+            desc_words = set(re.findall(r"\w+", desc))
+            if len(q_words & desc_words) >= 3:
+                return True, s.get("id")
+
+        return False, None
+
+    def research_task(self, task_description: str) -> str:
+        """
+        Perform deep research across web documentation, GitHub patterns, and API references.
+        """
+        try:
+            from actions.deep_research import deep_research
+            query = f"Python implementation and API guide for: {task_description}"
+            research_summary = deep_research(query)
+            return research_summary
+        except Exception as e:
+            logger.warning(f"Deep research fallback: {e}")
+            try:
+                from actions.web_search import _quick_search
+                return _quick_search(f"Python code how to {task_description}")
+            except Exception:
+                return f"Task requirements: {task_description}"
+
+    def generate_skill_code(
+        self,
+        task_name: str,
+        task_description: str,
+        research_context: str,
+        error_context: Optional[str] = None,
+    ) -> str:
+        """
+        Generate an agentskills.io compliant Python skill module.
+        """
+        from core.llm_client import call_llm_text
+
+        slug_name = re.sub(r"[^a-zA-Z0-9_]", "_", task_name.lower().strip()).strip("_")
+        if not slug_name:
+            slug_name = "custom_skill"
+
+        err_snippet = (
+            f"PREVIOUS ATTEMPT FAILED WITH ERROR:\n{error_context}\nFix the error and produce working code.\n"
+            if error_context else ""
+        )
+
+        prompt = f"""You are the Project ROSE Autonomous Skill Engineer.
+Synthesize a standalone, robust Python skill following the agentskills.io open standard.
+
+TASK NAME: {slug_name}
+TASK DESCRIPTION: {task_description}
+
+RESEARCH CONTEXT:
+{research_context[:3000]}
+
+{err_snippet}
+REQUIREMENTS:
+1. Must define SKILL_META dictionary with:
+   - "name": "{slug_name}"
+   - "description": concise 1-sentence description
+   - "version": "1.0.0"
+   - "author": "ROSE Autonomous Synthesizer"
+   - "tags": list of 2-4 keywords
+   - "platform_req": ["windows", "linux", "macos"]
+   - "tier": 0 or 1
+2. Must define: def run(**kwargs) -> str
+   - Accepts parameters or keyword arguments
+   - Returns a structured, human-readable string result
+   - Fully handles exceptions with try/except and clear error messages
+3. Standard library or common packages only. No interactive prompts (e.g. no input()).
+4. Return ONLY valid Python code inside a ```python ... ``` block. No conversational fluff."""
+
+        raw_output = call_llm_text(prompt, timeout=45)
+
+        # Extract python code block
+        match = re.search(r"```(?:python)?\s*\n([\s\S]*?)```", raw_output)
+        if match:
+            return match.group(1).strip()
+        return raw_output.strip()
+
+    def sandbox_verify(self, skill_code: str, test_kwargs: Optional[dict] = None) -> tuple[bool, str]:
+        """
+        Executes the synthesized skill code in an isolated temporary subprocess to verify it runs without crashing.
+        """
+        kwargs_repr = repr(test_kwargs or {})
+        harness = f"""
+import sys
+{skill_code}
+
+try:
+    assert 'SKILL_META' in globals(), "Missing SKILL_META definition"
+    assert 'run' in globals(), "Missing run() entrypoint function"
+    res = run(**{kwargs_repr})
+    print("SANDBOX_SUCCESS_OUTPUT:", res)
+except Exception as e:
+    import traceback
+    print("SANDBOX_ERROR_TRACE:", traceback.format_exc(), file=sys.stderr)
+    sys.exit(1)
+"""
+        with tempfile.NamedTemporaryFile(suffix=".py", delete=False, mode="w", encoding="utf-8") as f:
+            f.write(harness)
+            temp_path = f.name
+
+        try:
+            r = subprocess.run(
+                [sys.executable, temp_path],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            Path(temp_path).unlink(missing_ok=True)
+            if r.returncode == 0:
+                return True, r.stdout.strip()
+            return False, r.stderr.strip() or r.stdout.strip()
+        except subprocess.TimeoutExpired:
+            Path(temp_path).unlink(missing_ok=True)
+            return False, "Sandbox verification timed out after 15 seconds (infinite loop or hang)."
+        except Exception as e:
+            Path(temp_path).unlink(missing_ok=True)
+            return False, f"Sandbox invocation failure: {e}"
+
+    def generate_skill_md(self, skill_name: str, skill_code: str, description: str) -> str:
+        """
+        Generate standard SKILL.md documentation.
+        """
+        return f"""---
+name: {skill_name}
+description: {description}
+standard: agentskills.io
+generated_by: ROSE Autonomous Skill Synthesizer
+---
+
+# {skill_name.replace('_', ' ').title()}
+
+## Overview
+{description}
+
+## Interface
+- Entrypoint: `run(**kwargs)`
+- Output: Structured text response
+
+## Code
+```python
+{skill_code}
+```
+"""
+
+    def synthesize_and_learn(
+        self,
+        task_name: str,
+        task_description: str,
+        test_kwargs: Optional[dict] = None,
+        max_repairs: int = 3,
+    ) -> SynthesisResult:
+        """
+        Full autonomous learning execution:
+        Research -> Code Generation -> Sandbox Test -> Self-Healing Loop -> Persistence.
+        """
+        slug_name = re.sub(r"[^a-zA-Z0-9_]", "_", task_name.lower().strip()).strip("_") or "new_skill"
+        logger.info(f"[SkillSynthesizer] Starting synthesis for '{slug_name}'...")
+
+        # 1. Research
+        research = self.research_task(task_description)
+
+        # 2. Iterative Code Gen & Sandboxing (with self-healing)
+        code = ""
+        error_context = None
+        iterations = 0
+        success = False
+        last_test_output = ""
+
+        for attempt in range(1, max_repairs + 1):
+            iterations = attempt
+            logger.info(f"[SkillSynthesizer] Synthesis attempt {attempt}/{max_repairs} for '{slug_name}'...")
+            
+            code = self.generate_skill_code(
+                task_name=slug_name,
+                task_description=task_description,
+                research_context=research,
+                error_context=error_context,
+            )
+
+            ok, output = self.sandbox_verify(code, test_kwargs)
+            if ok:
+                success = True
+                last_test_output = output
+                logger.info(f"[SkillSynthesizer] Sandbox passed on attempt {attempt}!")
+                break
+            else:
+                error_context = output
+                logger.warning(f"[SkillSynthesizer] Attempt {attempt} failed: {output[:200]}")
+
+        if not success:
+            return SynthesisResult(
+                ok=False,
+                skill_name=slug_name,
+                iterations=iterations,
+                error=error_context or "Failed sandbox verification after maximum repairs.",
+            )
+
+        # 3. Save Python skill to catalog
+        target_py = CATALOG_DIR / f"{slug_name}.py"
+        target_py.write_text(code, encoding="utf-8")
+
+        # 4. Save SKILL.md
+        skill_md = self.generate_skill_md(slug_name, code, task_description)
+        md_dir = SKILLS_DIR / "docs"
+        md_dir.mkdir(parents=True, exist_ok=True)
+        target_md = md_dir / f"{slug_name}.md"
+        target_md.write_text(skill_md, encoding="utf-8")
+
+        logger.info(f"[SkillSynthesizer] Saved skill to {target_py} and {target_md}")
+
+        return SynthesisResult(
+            ok=True,
+            skill_name=slug_name,
+            skill_file=str(target_py),
+            skill_md=str(target_md),
+            iterations=iterations,
+            test_output=last_test_output,
+        )
+
+
+_synthesizer = SkillSynthesizer()
+
+
+def get_skill_synthesizer() -> SkillSynthesizer:
+    return _synthesizer
+
+
+def auto_learn_skill(task_name: str, task_description: str, test_kwargs: Optional[dict] = None) -> dict[str, Any]:
+    """Top-level convenience function for voice and agent triggers."""
+    res = _synthesizer.synthesize_and_learn(task_name, task_description, test_kwargs)
+    return {
+        "ok": res.ok,
+        "skill_name": res.skill_name,
+        "file": res.skill_file,
+        "iterations": res.iterations,
+        "error": res.error,
+        "test_output": res.test_output,
+    }

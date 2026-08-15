@@ -180,13 +180,29 @@ def run():
     from core.llm_client import get_llm_settings
     url, model = get_llm_settings()
     assert url and model
-    print(f" [18/18] 🎙️ Local-First Orchestrator (Ollama/Kokoro) ({round((time.time()-t0)*1000, 1)}ms) -> OK")
+    print(f" [18/19] 🎙️ Local-First Orchestrator (Ollama/Kokoro) ({round((time.time()-t0)*1000, 1)}ms) -> OK")
+
+    # 19. Autonomous Skill Synthesizer & Learning Loop
+    t0 = time.time()
+    from actions.skill_synthesizer import get_skill_synthesizer
+    synth = get_skill_synthesizer()
+    knows, s_id = synth.knows_task("calculate 25 times 4")
+    assert knows is True and s_id == "calculator"
+    # Test sandbox verification with synthetic code
+    sample_code = """
+SKILL_META = {'name': 'test_ping', 'description': 'ping', 'version': '1.0.0'}
+def run(**kwargs): return 'pong'
+"""
+    sb_ok, sb_out = synth.sandbox_verify(sample_code)
+    assert sb_ok is True
+    print(f" [19/19] 🧬 Autonomous Skill Synthesizer & Sandbox Learning ({round((time.time()-t0)*1000, 1)}ms) -> OK")
 
     print("\n" + "=" * 70)
-    print(" ✅ ALL 18 SUBSYSTEMS FULLY VERIFIED & OPERATIONAL!")
+    print(" ✅ ALL 19 SUBSYSTEMS FULLY VERIFIED & OPERATIONAL!")
     print("=" * 70 + "\n")
 
 
 if __name__ == "__main__":
     run()
+
 
