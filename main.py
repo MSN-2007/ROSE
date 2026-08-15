@@ -607,8 +607,9 @@ class JarvisLive:
         self._vision_busy          = False   # True while a vision capture/inject cycle is in flight
         self._interrupted          = False   # True while draining audio after user interrupt
         self.ui.on_text_command   = self._on_text_command
-        self.ui.on_remote_clicked = self._make_remote_key
+        self.ui.on_remote_clicked = self._on_remote_clicked
         self.ui.on_interrupt      = self.interrupt
+        self._local_orch          = None
         self._turn_done_event: asyncio.Event | None = None
         self._dashboard     = None
         self._briefing_sent    = False          # morning briefing fires once per process
@@ -617,29 +618,29 @@ class JarvisLive:
         self._last_user_speech = time.monotonic()  # updated on every user utterance
         self._session_log: list[str] = []          # conversation turns for end-of-session summary
 
-    def _make_remote_key(self):
-        """Called from Qt main thread when user presses Remote Control."""
-        if self._dashboard is None:
-            self.ui.write_log(
-                "SYS: Dashboard unavailable. "
-                "Run: pip install fastapi \"uvicorn[standard]\" cryptography"
-            )
+    def _on_remote_clicked(self) -> tuple[str, str, str, str] | None:
+        if not self._dashboard:
             return None
-        key    = self._dashboard.new_key()
-        url    = self._dashboard.get_url()
+        url, key = self._dashboard.generate_session_key()
         manual = self._dashboard.get_manual_url()
         return url, key, f"{url}/auto-login?key={key}", manual
 
     def _on_text_command(self, text: str):
-        if not self._loop or not self.session:
+        if not self._loop:
             return
-        asyncio.run_coroutine_threadsafe(
-            self.session.send_client_content(
-                turns={"parts": [{"text": text}]},
-                turn_complete=True
-            ),
-            self._loop
-        )
+        if self._local_orch:
+            asyncio.run_coroutine_threadsafe(
+                self._local_orch._handle_turn(text),
+                self._loop
+            )
+        elif self.session:
+            asyncio.run_coroutine_threadsafe(
+                self.session.send_client_content(
+                    turns={"parts": [{"text": text}]},
+                    turn_complete=True
+                ),
+                self._loop
+            )
 
     def set_speaking(self, value: bool):
         with self._speaking_lock:
@@ -1061,6 +1062,7 @@ class JarvisLive:
             tool_execute_cb=self._execute_tool_local,
             ui=self.ui,
         )
+        self._local_orch = orch
 
         def _on_text_cmd(txt: str):
             if self._loop and self._loop.is_running():
@@ -1578,14 +1580,17 @@ class JarvisLive:
                     if self.session:
                         break
                     await asyncio.sleep(0.1)
-                if self.session:
+                if self._local_orch:
+                    await self._local_orch._handle_turn(text)
+                    self.ui.write_log(f"[Web]: {text}")
+                elif self.session:
                     await self.session.send_client_content(
                         turns={"parts": [{"text": text}]},
                         turn_complete=True,
                     )
                     self.ui.write_log(f"[Web]: {text}")
                 else:
-                    print(f"[Dashboard] Dropped command (no session): {text}")
+                    print(f"[Dashboard] Dropped command (no session/orch): {text}")
             except asyncio.TimeoutError:
                 pass
             except Exception as e:
