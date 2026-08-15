@@ -863,6 +863,26 @@ def computer_settings(
         except Exception as e:
             return f"Could not set brightness: {e}"
 
+    if action in ("open_app", "launch_app", "open_application"):
+        target_name = str(value or params.get("app_name", "") or params.get("name", "")).strip()
+        if not target_name:
+            m = re.search(r"(?:open|start|launch|run)\s+([a-zA-Z0-9_\-\.\s]+)$", description_lower)
+            if m:
+                target_name = m.group(1).strip()
+        from core.app_resolver import AppController
+        res = AppController.launch(target_name or "Settings")
+        return res.get("message", f"Opened {target_name}.")
+
+    if action in ("close_app", "close_window", "close_application", "kill_app"):
+        target_name = str(value or params.get("app_name", "") or params.get("name", "")).strip()
+        if not target_name:
+            m = re.search(r"(?:close|exit|shut|stop|kill)\s+(?:the\s+)?([a-zA-Z0-9_\-\.\s]+?)(?:\s+app|\s+application)?$", description_lower)
+            if m:
+                target_name = m.group(1).strip()
+        from core.app_resolver import AppController
+        res = AppController.close(target_name or "it")
+        return res.get("message", f"Closed {target_name}.")
+
     if action in ("type_text", "write_on_screen", "type", "write"):
         text = str(value or params.get("text", "")).strip()
         if not text:

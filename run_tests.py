@@ -227,10 +227,35 @@ def run(**kwargs): return 'pong_isolated'
     r6 = router.interpret("Chrome kholo")
     assert r6.intent == "launch" and r6.target_type == "application" and "chrome" in r6.target.lower()
 
-    print(f" [21/21] 🧭 Semantic Interpreter & Multilingual Capability Router ({round((time.time()-t0)*1000, 1)}ms) -> OK")
+    print(f" [21/22] 🧭 Semantic Interpreter & Multilingual Capability Router ({round((time.time()-t0)*1000, 1)}ms) -> OK")
+
+    # 22. Target Resolver, Context Tracking & Self-Protection Layer
+    t0 = time.time()
+    from core.app_resolver import AppController, AppResolver, ROSEIdentity, get_execution_context
+    ctx = get_execution_context()
+
+    # 1. Self-protection check
+    res_self = AppController.close("ROSE")
+    assert res_self["ok"] is False and res_self["status"] == "blocked"
+
+    # 2. Contextual pronoun tracking
+    ctx.record(action="launch", target="Settings", target_type="application")
+    resolved_target, resolved_type = ctx.resolve_pronoun("it")
+    assert resolved_target == "Settings" and resolved_type == "application"
+
+    # 3. Target resolution
+    app_res = AppResolver.resolve("Settings")
+    assert app_res.canonical_name == "Settings" and "SystemSettings.exe" in app_res.executables
+
+    # 4. Folder context
+    ctx.record(action="open", target="MSN", target_type="folder")
+    f_target, f_type = ctx.resolve_pronoun("it")
+    assert f_target == "MSN" and f_type == "folder"
+
+    print(f" [22/22] 🛡️ App Resolver, Context Tracking & Anti-Self-Closure Gate ({round((time.time()-t0)*1000, 1)}ms) -> OK")
 
     print("\n" + "=" * 70)
-    print(" ✅ ALL 21 SUBSYSTEMS FULLY VERIFIED & OPERATIONAL!")
+    print(" ✅ ALL 22 SUBSYSTEMS FULLY VERIFIED & OPERATIONAL!")
     print("=" * 70 + "\n")
 
 

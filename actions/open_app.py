@@ -243,31 +243,43 @@ def open_app(
     player=None,
     session_memory=None,
 ) -> str:
-    app_name = (parameters or {}).get("app_name", "").strip()
+    params = parameters or {}
+    app_name = str(params.get("app_name", "") or params.get("name", "") or params.get("value", "")).strip()
+    action = str(params.get("action", "open")).lower().strip()
+
+    if not app_name:
+        # Check if context can supply target
+        from core.app_resolver import get_execution_context
+        ctx = get_execution_context()
+        if ctx.last_application:
+            app_name = ctx.last_application
 
     if not app_name:
         return "No application name provided."
 
-    launcher = _OS_LAUNCHERS.get(_SYSTEM)
-    if launcher is None:
-        return f"Unsupported operating system: {_SYSTEM}"
-
-    normalized = _normalize(app_name)
-    print(f"[open_app] Launching: '{app_name}' → '{normalized}' ({_SYSTEM})")
-
     if player:
-        player.write_log(f"[open_app] {app_name}")
+        player.write_log(f"[open_app] {action} {app_name}")
 
-    try:
-        if launcher(normalized):
-            return f"Opened {app_name}."
-        if normalized.lower() != app_name.lower():
-            if launcher(app_name):
-                return f"Opened {app_name}."
-        return (
-            f"Could not confirm that {app_name} launched. "
-            f"It may still be loading, or it might not be installed."
-        )
-    except Exception as e:
-        print(f"[open_app] Error: {e}")
-        return f"Failed to open {app_name}: {e}"
+    from core.app_resolver import AppController
+
+    if action in ("close", "close_app", "kill", "terminate", "exit"):
+        res = AppController.close(app_name)
+        return res.get("message", f"Closed {app_name}.")
+
+    res = AppController.launch(app_name)
+    return res.get("message", f"Opened {app_name}.")
+
+
+def close_app(
+    parameters=None,
+    response=None,
+    player=None,
+    session_memory=None,
+) -> str:
+    params = parameters or {}
+    app_name = str(params.get("app_name", "") or params.get("name", "") or params.get("value", "")).strip()
+    if player:
+        player.write_log(f"[close_app] {app_name}")
+    from core.app_resolver import AppController
+    res = AppController.close(app_name)
+    return res.get("message", f"Closed {app_name}.")

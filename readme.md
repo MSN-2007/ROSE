@@ -4,7 +4,7 @@
 [![License](https://img.shields.io/badge/License-Creative%20Commons%20BY--NC%204.0-blue.svg)](https://creativecommons.org/licenses/by-nc/4.0/)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-brightgreen.svg)]()
 [![Python](https://img.shields.io/badge/Python-3.11%20%7C%203.12-yellow.svg)]()
-[![Subsystems](https://img.shields.io/badge/Subsystems-21%2F21%20Verified%20%E2%9C%85-success.svg)]()
+[![Subsystems](https://img.shields.io/badge/Subsystems-22%2F22%20Verified%20%E2%9C%85-success.svg)]()
 [![Standard](https://img.shields.io/badge/Skills%20Standard-agentskills.io-purple.svg)](https://agentskills.io)
 
 > **Repository**: [https://github.com/MSN-2007/ROSE.git](https://github.com/MSN-2007/ROSE.git)
@@ -160,8 +160,8 @@ Open your browser at **[http://localhost:8000](http://localhost:8000)** to view 
 | 17 | 🖥️ **Cross-Platform OS Layer** | Unified abstraction for Windows, Linux, and macOS | ✅ Operational |
 | 18 | 🎙️ **Local-First Orchestrator** | Offline VAD $\rightarrow$ Whisper $\rightarrow$ Ollama $\rightarrow$ Kokoro loop | ✅ Operational |
 | 19 | 🧬 **Tri-State Knowledge Engine** | `KNOWN` vs. `LEARNED` vs. `UNKNOWN` classification | ✅ Operational |
-| 20 | 📦 **Isolated Sandbox Workspace** | Session containment, test projects & log captures | ✅ Operational |
 | 21 | 🧭 **Semantic Capability Router** | Object-and-action multilingual intent dispatching | ✅ Operational |
+| 22 | 🛡️ **App Resolver & Anti-Self-Closure** | Safe application lifecycle, pronoun context tracking & self-protection | ✅ Operational |
 
 ---
 

@@ -51,13 +51,15 @@ class CapabilityRouter:
 
     def _register_default_capabilities(self) -> None:
         """Wires up core ROSE capabilities."""
-        # 1. Applications
+        # 1. Applications & Self
         self.register("launch", "application", self._exec_open_app)
         self.register("open", "application", self._exec_open_app)
         self.register("close", "application", self._exec_close_app)
+        self.register("shutdown", "ROSE_self", self._exec_shutdown_rose)
 
         # 2. Folders & Files
         self.register("open", "folder", self._exec_open_folder)
+        self.register("close", "folder", self._exec_close_folder)
         self.register("list", "folder", self._exec_list_folder)
         self.register("create", "folder", self._exec_create_folder)
         self.register("create", "file", self._exec_create_file)
@@ -79,7 +81,8 @@ class CapabilityRouter:
         self.register("increase", "brightness", self._exec_brightness_up)
         self.register("decrease", "brightness", self._exec_brightness_down)
 
-        # 5. System Controls
+        # 5. System Controls & Browser
+        self.register("close", "browser_tab", self._exec_close_tab)
         self.register("screenshot", "screen", self._exec_screenshot)
         self.register("lock", "screen", self._exec_lock_screen)
         self.register("restart", "computer", self._exec_restart)
@@ -125,6 +128,57 @@ class CapabilityRouter:
                 return SemanticRequest("decrease", "brightness", params={"step": 10}, raw_utterance=text)
             return SemanticRequest("set", "brightness", params={"value": val}, raw_utterance=text)
 
+        # --- Contextual Pronouns: "Close it", "Open it", "Close this", "Open that" ---
+        from core.app_resolver import get_execution_context, ROSEIdentity
+        ctx = get_execution_context()
+
+        # Check for explicit ROSE self-shutdown
+        if any(w in lower for w in ("exit rose", "close rose", "quit rose", "stop rose", "quit yourself", "exit yourself")):
+            return SemanticRequest("shutdown", "ROSE_self", target="ROSE", raw_utterance=text)
+
+        # Contextual close: "Close it", "Close this", "Close that"
+        if lower in ("close it", "close this", "close that", "band karo ise", "ise band karo", "kapat"):
+            resolved_target, resolved_type = ctx.resolve_pronoun("it")
+            if resolved_type == "folder":
+                return SemanticRequest("close", "folder", target=resolved_target, raw_utterance=text)
+            return SemanticRequest("close", "application", target=resolved_target, raw_utterance=text)
+
+        # Contextual open: "Open it", "Open this", "Open that", "Launch it"
+        if lower in ("open it", "open this", "open that", "launch it", "ise kholo", "ac bunu"):
+            resolved_target, resolved_type = ctx.resolve_pronoun("it")
+            if resolved_type == "folder":
+                return SemanticRequest("open", "folder", target=resolved_target, raw_utterance=text)
+            return SemanticRequest("launch", "application", target=resolved_target, raw_utterance=text)
+
+        # --- Browser Tab Operations ---
+        if any(w in lower for w in ("close this tab", "close tab", "close current tab", "tab band karo", "sekmeyi kapat")):
+            return SemanticRequest("close", "browser_tab", target="current", raw_utterance=text)
+
+        # --- Applications & Folders Close ---
+        # "Close the MSN folder", "Close folder XYZ"
+        close_folder_match = re.search(r"^(?:close|shut|exit|band karo|kapat)\s+(?:the\s+)?(?:folder\s+)?([a-zA-Z0-9_\-\.\s]+?)(?:\s+folder|\s+klasoru|\s+directory)?$", lower)
+        if "folder" in lower or "klasor" in lower or "directory" in lower:
+            if any(w in lower for w in ("close", "shut", "exit", "band karo", "kapat")):
+                target = close_folder_match.group(1).strip() if close_folder_match else "desktop"
+                return SemanticRequest("close", "folder", target=target, raw_utterance=text)
+
+        # "Close Settings", "Close Brave", "Close Chrome", "Close Calculator", "Settings band karo", "Chrome kapat"
+        close_app_match = re.search(r"^(?:close|shut|exit|stop|terminate|kill|band karo|kapat)\s+(?:the\s+)?([a-zA-Z0-9_\-\.\s]+?)(?:\s+app|\s+application)?$", lower)
+        if close_app_match:
+            app_target = close_app_match.group(1).strip()
+            # If target explicitly refers to ROSE, classify as ROSE_self
+            if ROSEIdentity.is_rose_target_name(app_target):
+                return SemanticRequest("shutdown", "ROSE_self", target="ROSE", raw_utterance=text)
+            return SemanticRequest("close", "application", target=app_target, raw_utterance=text)
+
+        # Reverse close format: "Settings band karo", "Chrome close karo", "Calculator kapat"
+        close_rev = re.search(r"^([a-zA-Z0-9_\-\.\s]+)\s+(?:band karo|close karo|kapat|shut karo)$", lower)
+        if close_rev:
+            app_target = close_rev.group(1).strip()
+            if ROSEIdentity.is_rose_target_name(app_target):
+                return SemanticRequest("shutdown", "ROSE_self", target="ROSE", raw_utterance=text)
+            return SemanticRequest("close", "application", target=app_target, raw_utterance=text)
+
         # --- Folder & Directory Operations ---
         # 1. Listing folder contents: "Show what's inside MSN", "What's in MSN?", "List MSN", "Show files in MSN"
         if any(w in lower for w in ("inside", "contents", "what's in", "whats in", "files in", "kya hai", "listele")) or lower.startswith("list "):
@@ -149,7 +203,6 @@ class CapabilityRouter:
         app_match = re.search(r"^(?:open|start|launch|run|begin|fire up|bring up|kholo|chalao|baslat|ac)\s+([a-zA-Z0-9_\-\.\s]+)$", lower)
         if app_match:
             app_target = app_match.group(1).strip()
-            # If not a recognized folder keyword, treat as application
             return SemanticRequest("launch", "application", target=app_target, raw_utterance=text)
 
         # Reverse order: "Chrome kholo", "Spotify open karo"
@@ -262,7 +315,23 @@ Respond ONLY with valid JSON:
 
     def _exec_open_folder(self, req: SemanticRequest) -> str:
         from actions.file_controller import open_folder
+        from core.app_resolver import get_execution_context
+        get_execution_context().record(action="open", target=req.target, target_type="folder")
         return open_folder(req.target or "desktop")
+
+    def _exec_close_folder(self, req: SemanticRequest) -> str:
+        from core.app_resolver import AppController
+        res = AppController.close_folder(req.target or "desktop")
+        return res.get("message", f"Closed {req.target} folder.")
+
+    def _exec_close_tab(self, req: SemanticRequest) -> str:
+        from actions.computer_settings import close_tab
+        close_tab()
+        return "Closed active browser tab."
+
+    def _exec_shutdown_rose(self, req: SemanticRequest) -> str:
+        from core.app_resolver import AppController
+        return AppController.exit_rose()
 
     def _exec_list_folder(self, req: SemanticRequest) -> str:
         from actions.file_controller import list_files
