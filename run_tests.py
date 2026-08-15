@@ -276,10 +276,53 @@ def run(**kwargs): return 'pong_isolated'
     mode_f = p_state.infer_mode("This stupid thing is broken and not working.")
     assert mode_f == PersonalityMode.SERIOUS
 
-    print(f" [23/23] 🎭 ROSE Personality, Sarcasm & Conversational Tone Engine ({round((time.time()-t0)*1000, 1)}ms) -> OK")
+    print(f" [23/24] 🎭 ROSE Personality, Sarcasm & Conversational Tone Engine ({round((time.time()-t0)*1000, 1)}ms) -> OK")
+
+    # 24. AI & Model Observability, Token Accounting & Glass Telemetry
+    t0 = time.time()
+    from core.model_telemetry import get_model_telemetry
+    mt = get_model_telemetry()
+
+    # 1. Record a local Ollama request
+    mt.record_request(
+        provider="Ollama",
+        model="llama3.2",
+        route="LOCAL DEFAULT",
+        input_tokens=2420,
+        output_tokens=183,
+        context_tokens=8420,
+        context_limit=32768,
+        latency_ms=830.0,
+        status="COMPLETED",
+        is_local=True,
+    )
+
+    # 2. Record an API request
+    mt.record_request(
+        provider="Gemini",
+        model="gemini-2.5-flash",
+        route="API FALLBACK",
+        input_tokens=4210,
+        output_tokens=1120,
+        context_tokens=12000,
+        context_limit=128000,
+        latency_ms=1200.0,
+        status="COMPLETED",
+        is_local=False,
+    )
+
+    # 3. Verify aggregated summary calculations
+    summ = mt.get_telemetry_summary()
+    assert summ["model_usage"]["total_requests"] >= 2
+    assert summ["tokens"]["local"]["total"] >= 2603
+    assert summ["tokens"]["api"]["total"] >= 5330
+    assert summ["context"]["current"] > 0
+    assert len(summ["series"]) >= 2
+
+    print(f" [24/24] 📊 AI Model Observability, Token Tracking & Glass Telemetry ({round((time.time()-t0)*1000, 1)}ms) -> OK")
 
     print("\n" + "=" * 70)
-    print(" ✅ ALL 23 SUBSYSTEMS FULLY VERIFIED & OPERATIONAL!")
+    print(" ✅ ALL 24 SUBSYSTEMS FULLY VERIFIED & OPERATIONAL!")
     print("=" * 70 + "\n")
 
 

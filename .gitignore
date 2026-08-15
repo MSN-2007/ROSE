@@ -13,9 +13,11 @@ config/certs/
 
 # Local Runtime Memory & Storage
 memory/*.json
+memory/*.db
 !memory/.gitkeep
 obsidian_vault/
 uploads/
+sandboxes/test_projects/
 
 # OS / IDE
 .vscode/

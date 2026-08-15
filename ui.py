@@ -53,22 +53,22 @@ def _read_full_config() -> dict:
 
 _DEFAULT_W, _DEFAULT_H = 980, 700
 _MIN_W,     _MIN_H     = 820, 580
-_LEFT_W  = 148
+_LEFT_W  = 168
 _RIGHT_W = 340
 
 _OS = platform.system()  # "Windows" | "Darwin" | "Linux"
 
 
 class C:
-    BG        = "#00060a"
-    PANEL     = "#010d14"
-    PANEL2    = "#010f18"
-    BORDER    = "#0d3347"
-    BORDER_B  = "#1a5c7a"
-    BORDER_A  = "#0f4060"
+    BG        = "rgba(0, 6, 10, 0.72)"
+    PANEL     = "rgba(1, 13, 20, 0.65)"
+    PANEL2    = "rgba(1, 15, 24, 0.68)"
+    BORDER    = "rgba(13, 51, 71, 0.60)"
+    BORDER_B  = "rgba(26, 92, 122, 0.70)"
+    BORDER_A  = "rgba(15, 64, 96, 0.70)"
     PRI       = "#00d4ff"
     PRI_DIM   = "#007a99"
-    PRI_GHO   = "#001f2e"
+    PRI_GHO   = "rgba(0, 31, 46, 0.50)"
     ACC       = "#ff6b00"
     ACC2      = "#ffcc00"
     GREEN     = "#00ff88"
@@ -79,15 +79,14 @@ class C:
     TEXT_DIM  = "#3a8a9a"
     TEXT_MED  = "#5ab8cc"
     WHITE     = "#d8f8ff"
-    DARK      = "#000d14"
-    BAR_BG    = "#011520"
+    DARK      = "rgba(0, 13, 20, 0.65)"
+    BAR_BG    = "rgba(1, 21, 32, 0.60)"
 
 
 # Ana renge (accent) bağlı anahtarlar — durum renkleri (ACC, GREEN, RED…) sabit kalır
 _HUE_LINKED = (
-    "BG", "PANEL", "PANEL2", "BORDER", "BORDER_B", "BORDER_A",
-    "PRI", "PRI_DIM", "PRI_GHO", "TEXT", "TEXT_DIM", "TEXT_MED",
-    "WHITE", "DARK", "BAR_BG",
+    "PRI", "PRI_DIM", "TEXT", "TEXT_DIM", "TEXT_MED",
+    "WHITE",
 )
 _PALETTE_DEFAULTS: dict[str, str] = {k: getattr(C, k) for k in _HUE_LINKED}
 
@@ -112,6 +111,8 @@ def apply_ui_accent(accent_hex: str) -> bool:
         return False
 
     def _hsv(h: str) -> tuple[float, float, float]:
+        if not h.startswith("#") or len(h) != 7:
+            return (0.5, 1.0, 1.0)
         r = int(h[1:3], 16) / 255
         g = int(h[3:5], 16) / 255
         b = int(h[5:7], 16) / 255
@@ -120,9 +121,11 @@ def apply_ui_accent(accent_hex: str) -> bool:
     base_h            = _hsv(_PALETTE_DEFAULTS["PRI"])[0]
     acc_h, acc_s, _av = _hsv(accent_hex)
     dh   = acc_h - base_h
-    grey = acc_s < 0.08   # griye yakın accent → tüm tema desaturize edilir
+    grey = acc_s < 0.08
 
     for key, hex0 in _PALETTE_DEFAULTS.items():
+        if not hex0.startswith("#") or len(hex0) != 7:
+            continue
         h, s, v = _hsv(hex0)
         if grey:
             s *= 0.15
@@ -140,9 +143,7 @@ def current_palette() -> dict[str, str]:
 def retheme_all_widgets(old: dict[str, str], new: dict[str, str]) -> None:
     """
     CANLI tam tema değişimi. Uygulamadaki HER widget'ın stylesheet'inde eski
-    palet renklerini yenileriyle değiştirir ve yeniden çizdirir. Böylece renk
-    değişimi yalnızca boyanan öğelerde değil, panel/buton/kenarlık dahil tüm
-    arayüzde ANINDA uygulanır — yeniden başlatma gerekmez.
+    palet renklerini yenileriyle değiştirir ve yeniden çizdirir.
     """
     mapping = {old[k].lower(): new[k].lower()
                for k in old if old[k].lower() != new.get(k, old[k]).lower()}
@@ -166,8 +167,20 @@ def retheme_all_widgets(old: dict[str, str], new: dict[str, str]) -> None:
             pass
 
 
-def qcol(h: str, a: int = 255) -> QColor:
-    c = QColor(h); c.setAlpha(a); return c
+def qcol(h: str, a: int | None = None) -> QColor:
+    if isinstance(h, str) and h.startswith("rgba(") and h.endswith(")"):
+        try:
+            parts = [p.strip() for p in h[5:-1].split(",")]
+            r, g, b = int(parts[0]), int(parts[1]), int(parts[2])
+            alpha_val = float(parts[3])
+            alpha_int = int(alpha_val * 255) if alpha_val <= 1.0 else int(alpha_val)
+            return QColor(r, g, b, a if a is not None else alpha_int)
+        except Exception:
+            pass
+    c = QColor(h)
+    if a is not None:
+        c.setAlpha(a)
+    return c
 
 
 # ── Windows GPU via NVML DLL (no subprocess, no console window) ──────────────
@@ -1720,10 +1733,307 @@ class RemoteKeyOverlay(QWidget):
                 self._ctimer.start(1000)
                 self._tick()
 
-    def _do_close(self):
-        self._ctimer.stop()
-        self.hide()
-        self.closed.emit()
+class ModelObservabilityWidget(QWidget):
+    """
+    Project ROSE AI & Model Observability HUD Widget.
+    Renders real-time local/API request percentages, token accounting,
+    context limits, active routing, tasks, and sparkline graphs.
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._timeframe = "LIVE"
+        self._telemetry_data: dict[str, Any] = {}
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(6, 6, 6, 6)
+        lay.setSpacing(6)
+
+        # 1. Header & Live Provider Status
+        hdr = QHBoxLayout()
+        t_lbl = QLabel("◈ AI OBSERVABILITY")
+        t_lbl.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
+        t_lbl.setStyleSheet(f"color: {C.PRI}; background: transparent;")
+        hdr.addWidget(t_lbl)
+        hdr.addStretch()
+        self._mode_btn = QPushButton("MODE: AUTO")
+        self._mode_btn.setFont(QFont("Courier New", 6, QFont.Weight.Bold))
+        self._mode_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._mode_btn.setStyleSheet(f"""
+            QPushButton {{
+                color: {C.ACC2}; background: {C.PANEL2};
+                border: 1px solid {C.BORDER_A}; border-radius: 3px;
+                padding: 1px 4px;
+            }}
+            QPushButton:hover {{ border-color: {C.PRI}; color: {C.WHITE}; }}
+        """)
+        self._mode_btn.clicked.connect(self._cycle_mode)
+        hdr.addWidget(self._mode_btn)
+        lay.addLayout(hdr)
+
+        # Provider Status Badges
+        p_row = QHBoxLayout()
+        self._local_badge = QLabel("LOCAL ● READY")
+        self._local_badge.setFont(QFont("Courier New", 6, QFont.Weight.Bold))
+        self._local_badge.setStyleSheet(f"color: {C.GREEN}; background: {C.PANEL2}; border: 1px solid {C.BORDER}; border-radius: 3px; padding: 2px 4px;")
+        
+        self._api_badge = QLabel("API ● ONLINE")
+        self._api_badge.setFont(QFont("Courier New", 6, QFont.Weight.Bold))
+        self._api_badge.setStyleSheet(f"color: {C.PRI}; background: {C.PANEL2}; border: 1px solid {C.BORDER}; border-radius: 3px; padding: 2px 4px;")
+        
+        p_row.addWidget(self._local_badge)
+        p_row.addWidget(self._api_badge)
+        lay.addLayout(p_row)
+
+        # 2. Local vs API Model Usage Bar
+        self._usage_bar = MetricBar("USAGE", C.PRI)
+        lay.addWidget(self._usage_bar)
+
+        # 3. Context Length Meter
+        self._ctx_bar = MetricBar("CONTEXT", C.ACC2)
+        lay.addWidget(self._ctx_bar)
+
+        # 4. Token Accounting Card
+        tok_box = QWidget()
+        tok_box.setStyleSheet(f"background: {C.PANEL2}; border: 1px solid {C.BORDER}; border-radius: 4px; padding: 4px;")
+        t_lay = QVBoxLayout(tok_box)
+        t_lay.setContentsMargins(4, 4, 4, 4)
+        t_lay.setSpacing(2)
+
+        t_title = QLabel("TOKEN USAGE")
+        t_title.setFont(QFont("Courier New", 6, QFont.Weight.Bold))
+        t_title.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent; border: none;")
+        t_lay.addWidget(t_title)
+
+        self._local_tok_lbl = QLabel("LOCAL: 0 in / 0 out")
+        self._local_tok_lbl.setFont(QFont("Courier New", 7))
+        self._local_tok_lbl.setStyleSheet(f"color: {C.PRI}; background: transparent; border: none;")
+        t_lay.addWidget(self._local_tok_lbl)
+
+        self._api_tok_lbl = QLabel("API:   0 in / 0 out")
+        self._api_tok_lbl.setFont(QFont("Courier New", 7))
+        self._api_tok_lbl.setStyleSheet(f"color: {C.ACC2}; background: transparent; border: none;")
+        t_lay.addWidget(self._api_tok_lbl)
+
+        lay.addWidget(tok_box)
+
+        # 5. Current Request Info Card
+        req_box = QWidget()
+        req_box.setStyleSheet(f"background: {C.PANEL2}; border: 1px solid {C.BORDER}; border-radius: 4px; padding: 4px;")
+        r_lay = QVBoxLayout(req_box)
+        r_lay.setContentsMargins(4, 4, 4, 4)
+        r_lay.setSpacing(2)
+
+        r_title = QLabel("CURRENT REQUEST")
+        r_title.setFont(QFont("Courier New", 6, QFont.Weight.Bold))
+        r_title.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent; border: none;")
+        r_lay.addWidget(r_title)
+
+        self._req_prov_lbl = QLabel("Provider: Ollama (llama3.2)")
+        self._req_prov_lbl.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
+        self._req_prov_lbl.setStyleSheet(f"color: {C.TEXT}; background: transparent; border: none;")
+        r_lay.addWidget(self._req_prov_lbl)
+
+        self._req_route_lbl = QLabel("Route: LOCAL DEFAULT")
+        self._req_route_lbl.setFont(QFont("Courier New", 7))
+        self._req_route_lbl.setStyleSheet(f"color: {C.GREEN}; background: transparent; border: none;")
+        r_lay.addWidget(self._req_route_lbl)
+
+        self._req_stat_lbl = QLabel("Latency: 0.0s | STATUS: IDLE")
+        self._req_stat_lbl.setFont(QFont("Courier New", 7))
+        self._req_stat_lbl.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent; border: none;")
+        r_lay.addWidget(self._req_stat_lbl)
+
+        lay.addWidget(req_box)
+
+        # 6. Tasks Summary Card
+        task_box = QWidget()
+        task_box.setStyleSheet(f"background: {C.PANEL2}; border: 1px solid {C.BORDER}; border-radius: 4px; padding: 4px;")
+        tk_lay = QVBoxLayout(task_box)
+        tk_lay.setContentsMargins(4, 4, 4, 4)
+        tk_lay.setSpacing(2)
+
+        tk_title = QLabel("TASKS EXECUTION")
+        tk_title.setFont(QFont("Courier New", 6, QFont.Weight.Bold))
+        tk_title.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent; border: none;")
+        tk_lay.addWidget(tk_title)
+
+        self._task_metrics_lbl = QLabel("Local: 0 | API: 0 | Fail: 0")
+        self._task_metrics_lbl.setFont(QFont("Courier New", 7))
+        self._task_metrics_lbl.setStyleSheet(f"color: {C.GREEN_D}; background: transparent; border: none;")
+        tk_lay.addWidget(self._task_metrics_lbl)
+
+        lay.addWidget(task_box)
+
+        # 7. Timeline Graph with Filters
+        g_hdr = QHBoxLayout()
+        g_lbl = QLabel("ACTIVITY GRAPH")
+        g_lbl.setFont(QFont("Courier New", 6, QFont.Weight.Bold))
+        g_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+        g_hdr.addWidget(g_lbl)
+        g_hdr.addStretch()
+
+        self._range_btn = QPushButton("LIVE")
+        self._range_btn.setFont(QFont("Courier New", 6, QFont.Weight.Bold))
+        self._range_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._range_btn.setStyleSheet(f"""
+            QPushButton {{
+                color: {C.PRI}; background: transparent;
+                border: 1px solid {C.BORDER}; border-radius: 2px;
+                padding: 1px 3px;
+            }}
+            QPushButton:hover {{ border-color: {C.PRI}; color: {C.WHITE}; }}
+        """)
+        self._range_btn.clicked.connect(self._cycle_range)
+        g_hdr.addWidget(self._range_btn)
+        lay.addLayout(g_hdr)
+
+        self._sparkline = _SparklineCanvas(self)
+        self._sparkline.setFixedHeight(46)
+        lay.addWidget(self._sparkline)
+
+        lay.addStretch()
+
+    def _cycle_mode(self):
+        modes = ["AUTO", "LOCAL", "API"]
+        cur = self._mode_btn.text().replace("MODE: ", "")
+        idx = (modes.index(cur) + 1) % len(modes) if cur in modes else 0
+        new_mode = modes[idx]
+        self._mode_btn.setText(f"MODE: {new_mode}")
+        if new_mode == "LOCAL":
+            self._mode_btn.setStyleSheet(f"color: {C.GREEN}; background: {C.PANEL2}; border: 1px solid {C.BORDER_A}; border-radius: 3px; padding: 1px 4px;")
+        elif new_mode == "API":
+            self._mode_btn.setStyleSheet(f"color: {C.ACC2}; background: {C.PANEL2}; border: 1px solid {C.BORDER_A}; border-radius: 3px; padding: 1px 4px;")
+        else:
+            self._mode_btn.setStyleSheet(f"color: {C.PRI}; background: {C.PANEL2}; border: 1px solid {C.BORDER_A}; border-radius: 3px; padding: 1px 4px;")
+
+    def _cycle_range(self):
+        ranges = ["LIVE", "1H", "TODAY", "7D", "30D"]
+        idx = (ranges.index(self._timeframe) + 1) % len(ranges) if self._timeframe in ranges else 0
+        self._timeframe = ranges[idx]
+        self._range_btn.setText(self._timeframe)
+        self.update_telemetry()
+
+    def update_telemetry(self):
+        try:
+            from core.model_telemetry import get_model_telemetry
+            data = get_model_telemetry().get_telemetry_summary(self._timeframe)
+            self._telemetry_data = data
+
+            # Usage bar
+            u = data.get("model_usage", {})
+            loc_pct = u.get("local_percentage", 0.0)
+            tot_req = u.get("total_requests", 0)
+            if tot_req > 0:
+                self._usage_bar.set_value(loc_pct, f"L:{loc_pct:.0f}% A:{u.get('api_percentage', 0):.0f}%")
+            else:
+                self._usage_bar.set_value(0.0, "NO REQS")
+
+            # Context bar
+            ctx = data.get("context", {})
+            c_curr = ctx.get("current", 0)
+            c_lim = ctx.get("limit", 32768)
+            c_pct = ctx.get("percentage", 0.0)
+            c_k = f"{c_curr/1000:.1f}k" if c_curr >= 1000 else str(c_curr)
+            l_k = f"{c_lim/1000:.0f}k" if c_lim >= 1000 else str(c_lim)
+            self._ctx_bar.set_value(c_pct, f"{c_k}/{l_k}")
+
+            # Tokens
+            tok = data.get("tokens", {})
+            l_tok = tok.get("local", {})
+            a_tok = tok.get("api", {})
+            self._local_tok_lbl.setText(f"LOCAL: {l_tok.get('input',0):,} in / {l_tok.get('output',0):,} out")
+            self._api_tok_lbl.setText(f"API:   {a_tok.get('input',0):,} in / {a_tok.get('output',0):,} out")
+
+            # Current request
+            cr = data.get("current_request", {})
+            prov = cr.get("provider", "Ollama")
+            mod = cr.get("model", "llama3.2")
+            route = cr.get("route", "LOCAL DEFAULT")
+            lat = cr.get("latency_s", 0.0)
+            stat = cr.get("status", "IDLE")
+
+            self._req_prov_lbl.setText(f"{prov} ({mod})")
+            self._req_route_lbl.setText(f"Route: {route}")
+            self._req_stat_lbl.setText(f"Lat: {lat}s | {stat}")
+
+            # Tasks
+            tk = data.get("tasks", {})
+            self._task_metrics_lbl.setText(f"Loc: {tk.get('completed_locally',0)} | API: {tk.get('required_api',0)} | Fail: {tk.get('failed',0)}")
+
+            # Sparkline
+            self._sparkline.set_data(data.get("series", []))
+
+        except Exception:
+            pass
+
+
+class _SparklineCanvas(QWidget):
+    """Draws real-time comparative dual sparklines for local (cyan) and API (amber) activity."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._series: list[dict[str, Any]] = []
+
+    def set_data(self, series: list[dict[str, Any]]):
+        self._series = series
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        W, H = self.width(), self.height()
+
+        p.setBrush(QBrush(qcol(C.PANEL2)))
+        p.setPen(QPen(qcol(C.BORDER), 1))
+        p.drawRoundedRect(QRectF(1, 1, W - 2, H - 2), 3, 3)
+
+        if not self._series:
+            p.setFont(QFont("Courier New", 7))
+            p.setPen(QPen(qcol(C.TEXT_DIM), 1))
+            p.drawText(QRectF(0, 0, W, H), Qt.AlignmentFlag.AlignCenter, "No telemetry yet")
+            return
+
+        pts = self._series[-30:]
+        n = len(pts)
+        if n < 2:
+            return
+
+        dx = (W - 12) / (n - 1)
+        max_t = max(max(pt.get("tokens", 1) for pt in pts), 100)
+
+        # Draw local points in cyan, API points in amber
+        p_loc = QPainterPath()
+        p_api = QPainterPath()
+        loc_started = False
+        api_started = False
+
+        for i, pt in enumerate(pts):
+            x = 6 + i * dx
+            tok = pt.get("tokens", 0)
+            norm_y = H - 6 - int((tok / max_t) * (H - 12))
+            is_loc = pt.get("is_local", True)
+
+            if is_loc:
+                if not loc_started:
+                    p_loc.moveTo(x, norm_y)
+                    loc_started = True
+                else:
+                    p_loc.lineTo(x, norm_y)
+            else:
+                if not api_started:
+                    p_api.moveTo(x, norm_y)
+                    api_started = True
+                else:
+                    p_api.lineTo(x, norm_y)
+
+        if loc_started:
+            p.setPen(QPen(qcol(C.PRI), 1.5))
+            p.drawPath(p_loc)
+
+        if api_started:
+            p.setPen(QPen(qcol(C.ACC2), 1.5))
+            p.drawPath(p_api)
 
 
 class MainWindow(QMainWindow):
@@ -1767,6 +2077,9 @@ class MainWindow(QMainWindow):
         self._current_file: str | None = None
         self._remote_overlay: RemoteKeyOverlay | None = None
         self._customize_overlay: CustomizeOverlay | None = None
+
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setWindowFlags(self.windowFlags())
 
         central = QWidget()
         central.setStyleSheet(f"background: {C.BG};")
@@ -2487,16 +2800,46 @@ class MainWindow(QMainWindow):
         w = QWidget()
         w.setFixedWidth(_LEFT_W)
         w.setStyleSheet(f"background: {C.DARK}; border-right: 1px solid {C.BORDER};")
-        lay = QVBoxLayout(w)
-        lay.setContentsMargins(8, 10, 8, 10)
-        lay.setSpacing(6)
+        main_lay = QVBoxLayout(w)
+        main_lay.setContentsMargins(4, 6, 4, 6)
+        main_lay.setSpacing(4)
 
-        hdr = QLabel("◈ SYS MONITOR")
-        hdr.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
-        hdr.setStyleSheet(f"color: {C.PRI}; background: transparent; "
-                          f"border-bottom: 1px solid {C.BORDER}; padding-bottom: 4px;")
-        lay.addWidget(hdr)
-        lay.addSpacing(2)
+        # Tab Selector Bar
+        tab_row = QHBoxLayout()
+        tab_row.setSpacing(2)
+        self._tab_sys_btn = QPushButton("◈ SYS")
+        self._tab_sys_btn.setFont(QFont("Courier New", 6, QFont.Weight.Bold))
+        self._tab_sys_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._tab_sys_btn.setStyleSheet(f"""
+            QPushButton {{
+                color: {C.PRI}; background: {C.PANEL2};
+                border: 1px solid {C.BORDER_A}; border-radius: 3px;
+                padding: 2px 4px;
+            }}
+        """)
+
+        self._tab_ai_btn = QPushButton("◈ AI")
+        self._tab_ai_btn.setFont(QFont("Courier New", 6, QFont.Weight.Bold))
+        self._tab_ai_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._tab_ai_btn.setStyleSheet(f"""
+            QPushButton {{
+                color: {C.TEXT_DIM}; background: transparent;
+                border: 1px solid {C.BORDER}; border-radius: 3px;
+                padding: 2px 4px;
+            }}
+        """)
+
+        tab_row.addWidget(self._tab_sys_btn)
+        tab_row.addWidget(self._tab_ai_btn)
+        main_lay.addLayout(tab_row)
+
+        self._left_stack = QStackedWidget()
+
+        # ── Page 0: Hardware System Monitor ──
+        sys_page = QWidget()
+        lay = QVBoxLayout(sys_page)
+        lay.setContentsMargins(2, 4, 2, 4)
+        lay.setSpacing(5)
 
         self._bar_cpu = MetricBar("CPU", C.PRI)
         self._bar_mem = MetricBar("MEM", C.ACC2)
@@ -2536,7 +2879,6 @@ class MainWindow(QMainWindow):
 
         lay.addWidget(info_panel)
         lay.addSpacing(4)
-
         lay.addStretch()
 
         for txt, col in [
@@ -2552,6 +2894,33 @@ class MainWindow(QMainWindow):
                 f"border: 1px solid {C.BORDER_A}; border-radius: 3px; padding: 4px;"
             )
             lay.addWidget(lbl)
+
+        self._left_stack.addWidget(sys_page)
+
+        # ── Page 1: AI Model Observability ──
+        self._ai_obs = ModelObservabilityWidget()
+        self._left_stack.addWidget(self._ai_obs)
+
+        main_lay.addWidget(self._left_stack)
+
+        def _show_sys():
+            self._left_stack.setCurrentIndex(0)
+            self._tab_sys_btn.setStyleSheet(f"color: {C.PRI}; background: {C.PANEL2}; border: 1px solid {C.BORDER_A}; border-radius: 3px; padding: 2px 4px;")
+            self._tab_ai_btn.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent; border: 1px solid {C.BORDER}; border-radius: 3px; padding: 2px 4px;")
+
+        def _show_ai():
+            self._left_stack.setCurrentIndex(1)
+            self._tab_ai_btn.setStyleSheet(f"color: {C.PRI}; background: {C.PANEL2}; border: 1px solid {C.BORDER_A}; border-radius: 3px; padding: 2px 4px;")
+            self._tab_sys_btn.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent; border: 1px solid {C.BORDER}; border-radius: 3px; padding: 2px 4px;")
+            self._ai_obs.update_telemetry()
+
+        self._tab_sys_btn.clicked.connect(_show_sys)
+        self._tab_ai_btn.clicked.connect(_show_ai)
+
+        # Telemetry update timer (250ms)
+        self._telemetry_timer = QTimer(w)
+        self._telemetry_timer.timeout.connect(self._ai_obs.update_telemetry)
+        self._telemetry_timer.start(250)
 
         return w
     def _build_right_panel(self) -> QWidget:

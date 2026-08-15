@@ -720,6 +720,14 @@ class DashboardServer:
                 return JSONResponse({"error": "Not found"}, status_code=404)
             return FileResponse(str(path), filename=safe)
 
+        # ── AI Model Telemetry API ───────────────────────────────────────────
+        @app.get("/api/model_telemetry")
+        async def api_model_telemetry(req: Request, timeframe: str = "ALL"):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from core.model_telemetry import get_model_telemetry
+            return JSONResponse(get_model_telemetry().get_telemetry_summary(timeframe))
+
         # ── Skills API ────────────────────────────────────────────────────────
         @app.get("/api/skills")
         async def api_skills(req: Request):

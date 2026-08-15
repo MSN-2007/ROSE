@@ -349,10 +349,32 @@ def call_llm_text(
 
     payload = {"model": m, "messages": messages, "stream": False, "keep_alive": -1, "options": {"num_predict": 600}}
 
+    t0 = time.time()
     try:
         resp = requests.post(endpoint, json=payload, timeout=timeout)
         resp.raise_for_status()
-        return (resp.json().get("message", {}).get("content") or "").strip()
+        data = resp.json()
+        lat_ms = (time.time() - t0) * 1000.0
+        in_t = data.get("prompt_eval_count") or max(len(prompt) // 4, 1)
+        out_t = data.get("eval_count") or max(len(data.get("message", {}).get("content", "")) // 4, 1)
+        try:
+            from core.model_telemetry import get_model_telemetry
+            get_model_telemetry().record_request(
+                provider="Ollama",
+                model=m,
+                route="LOCAL TEXT",
+                routing_reason="Direct local query",
+                input_tokens=in_t,
+                output_tokens=out_t,
+                context_tokens=in_t,
+                context_limit=32768,
+                latency_ms=lat_ms,
+                status="COMPLETED",
+                is_local=True,
+            )
+        except Exception:
+            pass
+        return (data.get("message", {}).get("content") or "").strip()
     except requests.exceptions.ConnectionError:
         if ensure_ollama_running():
             try:
@@ -559,10 +581,38 @@ def call_llm_stream(
                     if buf.strip():
                         yield {"type": "sentence", "text": buf.strip()}
 
+                    in_tokens = chunk.get("prompt_eval_count", 0)
+                    out_tokens = chunk.get("eval_count", 0)
+                    dur_ns = chunk.get("total_duration", 0)
+                    lat_ms = (dur_ns / 1_000_000.0) if dur_ns else 0.0
+
+                    try:
+                        from core.model_telemetry import get_model_telemetry
+                        get_model_telemetry().record_request(
+                            provider="Ollama",
+                            model=model,
+                            route="LOCAL DEFAULT",
+                            routing_reason="Ollama local streaming",
+                            input_tokens=in_tokens,
+                            output_tokens=out_tokens,
+                            context_tokens=in_tokens,
+                            context_limit=32768,
+                            latency_ms=lat_ms,
+                            status="COMPLETED",
+                            is_local=True,
+                        )
+                    except Exception:
+                        pass
+
                     yield {
                         "type":       "done",
                         "content":    full_content.strip(),
                         "tool_calls": tool_calls,
+                        "metrics": {
+                            "input_tokens": in_tokens,
+                            "output_tokens": out_tokens,
+                            "latency_ms": lat_ms,
+                        },
                     }
                     return
 
