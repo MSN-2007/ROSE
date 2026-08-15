@@ -62,9 +62,16 @@ def _get_macos_wifi_interface() -> str:
         pass
     return "en0" 
 
-def volume_up():
+def volume_up(step: int = 10):
     if _OS == "Windows":
-        for _ in range(5): pyautogui.press("volumeup")
+        try:
+            from pycaw.pycaw import AudioUtilities
+            vol = AudioUtilities.GetSpeakers().EndpointVolume
+            curr = vol.GetMasterVolumeLevelScalar()
+            vol.SetMasterVolumeLevelScalar(min(1.0, curr + (step / 100.0)), None)
+            return
+        except Exception:
+            for _ in range(5): pyautogui.press("volumeup")
     elif _OS == "Darwin":
         subprocess.run(["osascript", "-e",
             "set volume output volume (output volume of (get volume settings) + 10)"],
@@ -73,9 +80,16 @@ def volume_up():
         subprocess.run(["pactl", "set-sink-volume", "@DEFAULT_SINK@", "+10%"],
             capture_output=True)
 
-def volume_down():
+def volume_down(step: int = 10):
     if _OS == "Windows":
-        for _ in range(5): pyautogui.press("volumedown")
+        try:
+            from pycaw.pycaw import AudioUtilities
+            vol = AudioUtilities.GetSpeakers().EndpointVolume
+            curr = vol.GetMasterVolumeLevelScalar()
+            vol.SetMasterVolumeLevelScalar(max(0.0, curr - (step / 100.0)), None)
+            return
+        except Exception:
+            for _ in range(5): pyautogui.press("volumedown")
     elif _OS == "Darwin":
         subprocess.run(["osascript", "-e",
             "set volume output volume (output volume of (get volume settings) - 10)"],
@@ -86,7 +100,14 @@ def volume_down():
 
 def volume_mute():
     if _OS == "Windows":
-        pyautogui.press("volumemute")
+        try:
+            from pycaw.pycaw import AudioUtilities
+            vol = AudioUtilities.GetSpeakers().EndpointVolume
+            muted = vol.GetMute()
+            vol.SetMute(0 if muted else 1, None)
+            return
+        except Exception:
+            pyautogui.press("volumemute")
     elif _OS == "Darwin":
         subprocess.run(["osascript", "-e", "set volume with output muted"],
             capture_output=True)
@@ -201,6 +222,30 @@ def brightness_down():
             )
         except Exception as e:
             print(f"[Settings] Brightness down failed on Windows: {e}")
+
+def brightness_set(value: int):
+    value = max(0, min(100, int(value)))
+    if _OS == "Darwin":
+        pass
+    elif _OS == "Linux":
+        if subprocess.run(["which", "brightnessctl"], capture_output=True).returncode == 0:
+            subprocess.run(["brightnessctl", "set", f"{value}%"], capture_output=True)
+        else:
+            scale = max(0.1, min(1.0, value / 100.0))
+            subprocess.run(
+                f'xrandr --output $(xrandr | grep " connected" | head -1 | cut -d " " -f1) --brightness {scale}',
+                shell=True, capture_output=True
+            )
+    else:
+        try:
+            subprocess.run(
+                ["powershell", "-Command",
+                 f"(Get-WmiObject -Namespace root/wmi -Class WmiMonitorBrightnessMethods).WmiSetBrightness(1, {value})"],
+                capture_output=True, timeout=5, **_WIN_HIDE
+            )
+            print(f"[Settings] Windows brightness set to {value}%")
+        except Exception as e:
+            print(f"[Settings] Brightness set failed on Windows: {e}")
 
 def close_app():
     if _OS == "Darwin": pyautogui.hotkey("command", "q")
@@ -671,6 +716,58 @@ def computer_settings(
             value = detected.get("value")
 
     action = raw_action.lower().strip().replace(" ", "_").replace("-", "_")
+    description_lower = description.lower()
+
+    # Normalize LLM-generated aliases.
+    if action in ("setvolume", "set_volume", "set_volume_to"):
+        action = "volume_set"
+    elif action in ("setbrightness", "set_brightness", "set_brightness_to"):
+        action = "brightness_set"
+    elif action in ("volumeup", "increase_volume", "increasevolume", "volume_increase"):
+        action = "volume_up"
+    elif action in ("volumedown", "decrease_volume", "decreasevolume", "volume_decrease"):
+        action = "volume_down"
+    elif action in ("brightnessup", "increase_brightness", "increasebrightness", "brightness_increase"):
+        action = "brightness_up"
+    elif action in ("brightnessdown", "decrease_brightness", "decreasebrightness", "brightness_decrease"):
+        action = "brightness_down"
+    elif action in ("mute", "unmute", "toggle_mute", "mute_volume"):
+        action = "mute"
+
+    # Handle generic "volume" or "brightness" or "set" actions using context & description
+    elif action in ("volume", "set"):
+        if "up" in description_lower or "increase" in description_lower or "raise" in description_lower:
+            action = "volume_up"
+        elif "down" in description_lower or "decrease" in description_lower or "lower" in description_lower:
+            action = "volume_down"
+        elif "mute" in description_lower:
+            action = "mute"
+        elif "brightness" in description_lower:
+            if "up" in description_lower or "increase" in description_lower:
+                action = "brightness_up"
+            elif "down" in description_lower or "decrease" in description_lower:
+                action = "brightness_down"
+            else:
+                action = "brightness_set"
+        else:
+            action = "volume_set"
+
+    elif action == "brightness":
+        if "up" in description_lower or "increase" in description_lower or "raise" in description_lower:
+            action = "brightness_up"
+        elif "down" in description_lower or "decrease" in description_lower or "lower" in description_lower:
+            action = "brightness_down"
+        else:
+            action = "brightness_set"
+
+    # Extract numeric percentage from value or description if needed for *_set actions
+    if action in ("volume_set", "brightness_set"):
+        if value is None or str(value).strip() == "" or not str(value).strip().replace(".", "").isdigit():
+            num_match = re.search(r"(\d{1,3})\s*(?:%|percent)?", description_lower)
+            if num_match:
+                value = int(num_match.group(1))
+            else:
+                value = value or 50
 
     if not action:
         return "No action could be determined."
@@ -693,6 +790,13 @@ def computer_settings(
             return f"Volume set to {value}%."
         except Exception as e:
             return f"Could not set volume: {e}"
+
+    if action == "brightness_set":
+        try:
+            brightness_set(int(value or 50))
+            return f"Brightness set to {value}%."
+        except Exception as e:
+            return f"Could not set brightness: {e}"
 
     if action in ("type_text", "write_on_screen", "type", "write"):
         text = str(value or params.get("text", "")).strip()

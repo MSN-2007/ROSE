@@ -246,9 +246,30 @@ TOOL_DECLARATIONS = [
         "parameters": {
             "type": "OBJECT",
             "properties": {
-                "action":      {"type": "STRING", "description": "The action to perform"},
+                "action": {
+                    "type": "STRING",
+                    "description": (
+                        "Exact computer action. Use one of: "
+                        "volume_set, volume_up, volume_down, mute, "
+                        "brightness_set, brightness_up, brightness_down, "
+                        "wifi_on, wifi_off, bluetooth_on, bluetooth_off, "
+                        "open_app, close_app, screenshot, "
+                        "create_file, create_folder, open_terminal, "
+                        "close_tab, new_tab, switch_tab, "
+                        "lock_screen, sleep, restart, shutdown, "
+                        "type_text, press_key, reload_page."
+                    ),
+                },
                 "description": {"type": "STRING", "description": "Natural language description of what to do"},
-                "value":       {"type": "STRING", "description": "Optional value: volume level, text to type, etc."}
+                "value": {
+                    "type": "STRING",
+                    "description": (
+                        "Value for the action. For volume_set and brightness_set, "
+                        "use an integer from 0 to 100. "
+                        "For create_file/create_folder/open_app, use the requested name or path. "
+                        "For type_text, use the exact text to type."
+                    ),
+                },
             },
             "required": []
         }
