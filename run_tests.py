@@ -186,23 +186,30 @@ def run():
     t0 = time.time()
     from actions.skill_synthesizer import get_skill_synthesizer
     synth = get_skill_synthesizer()
-    knows, s_id = synth.knows_task("calculate 25 times 4")
-    assert knows is True and s_id == "calculator"
-    # Test sandbox verification with synthetic code
+    k_type, s_info = synth.classify_knowledge("calculate 25 times 4")
+    assert k_type == "KNOWN" and s_info["id"] == "calculator"
+    print(f" [19/20] 🧬 Autonomous Skill Synthesizer & Tri-State Knowledge ({round((time.time()-t0)*1000, 1)}ms) -> OK")
+
+    # 20. Isolated Sandbox Workspace
+    t0 = time.time()
+    from actions.sandbox_workspace import get_sandbox_workspace
+    sb_ws = get_sandbox_workspace()
+    assert sb_ws.temp_dir.exists() and sb_ws.projects_dir.exists()
     sample_code = """
-SKILL_META = {'name': 'test_ping', 'description': 'ping', 'version': '1.0.0'}
-def run(**kwargs): return 'pong'
+SKILL_META = {'name': 'test_isolated_ping', 'description': 'ping', 'version': '1.0.0'}
+def run(**kwargs): return 'pong_isolated'
 """
-    sb_ok, sb_out = synth.sandbox_verify(sample_code)
-    assert sb_ok is True
-    print(f" [19/19] 🧬 Autonomous Skill Synthesizer & Sandbox Learning ({round((time.time()-t0)*1000, 1)}ms) -> OK")
+    sb_res = sb_ws.run_isolated_python(sample_code, timeout_sec=10)
+    assert sb_res.ok is True and "pong_isolated" in sb_res.stdout
+    print(f" [20/20] 📦 Isolated Sandbox Workspace ({round((time.time()-t0)*1000, 1)}ms) -> OK")
 
     print("\n" + "=" * 70)
-    print(" ✅ ALL 19 SUBSYSTEMS FULLY VERIFIED & OPERATIONAL!")
+    print(" ✅ ALL 20 SUBSYSTEMS FULLY VERIFIED & OPERATIONAL!")
     print("=" * 70 + "\n")
 
 
 if __name__ == "__main__":
     run()
+
 
 
