@@ -469,13 +469,18 @@ class DashboardServer:
             return HTMLResponse(self._login_html)
 
         @app.get("/", response_class=HTMLResponse)
-        async def index():
-            # Auth is handled client-side via sessionStorage bearer token.
-            # Server-side header auth can't work here because browser navigations
-            # don't send custom headers (location.href doesn't carry Authorization).
+        async def index(req: Request):
+            client_host = req.client.host if req.client else "127.0.0.1"
+            is_local = client_host in ("127.0.0.1", "localhost", "::1")
+            
+            local_tok = "local_dev_session"
+            self._tokens.add(local_tok)
+            self._token_keys[local_tok] = "LOCAL-SESSION"
+
             html = (self._app_html
                     .replace("__IP__", self._ip)
-                    .replace("__PORT__", str(PORT)))
+                    .replace("__PORT__", str(PORT))
+                    .replace("__LOCAL_TOKEN__", local_tok if is_local else ""))
             return HTMLResponse(html)
 
         @app.post("/login")

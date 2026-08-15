@@ -109,13 +109,26 @@ class EdgeTTSEngine:
         self.voice = voice
 
     def speak(self, text: str) -> None:
-        loop = asyncio.new_event_loop()
         try:
-            audio_bytes = loop.run_until_complete(self._synth(text))
-        finally:
-            loop.close()
-        if audio_bytes:
-            _play_audio_bytes(audio_bytes)
+            import edge_tts
+            loop = asyncio.new_event_loop()
+            try:
+                audio_bytes = loop.run_until_complete(self._synth(text))
+            finally:
+                loop.close()
+            if audio_bytes:
+                _play_audio_bytes(audio_bytes)
+                return
+        except Exception:
+            pass
+
+        # Native Windows SAPI voice fallback (zero dependencies, works on any Windows PC)
+        try:
+            import win32com.client
+            speaker = win32com.client.Dispatch("SAPI.SpVoice")
+            speaker.Speak(text)
+        except Exception:
+            pass
 
     async def _synth(self, text: str) -> bytes:
         import edge_tts

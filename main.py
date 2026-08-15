@@ -1061,6 +1061,21 @@ class JarvisLive:
             tool_execute_cb=self._execute_tool_local,
             ui=self.ui,
         )
+
+        def _on_text_cmd(txt: str):
+            if self._loop and self._loop.is_running():
+                asyncio.run_coroutine_threadsafe(orch._handle_turn(txt), self._loop)
+
+        self.ui.on_text_command = _on_text_cmd
+
+        # Start system and background monitors in local mode
+        asyncio.create_task(self._run_system_monitor())
+        asyncio.create_task(self._run_background_monitor())
+        asyncio.create_task(self._run_proactive_mode())
+
+        if self._dashboard:
+            await self._dashboard.broadcast({"type": "status", "state": "active"})
+
         await orch.run()
 
     async def _run_gemini(self):

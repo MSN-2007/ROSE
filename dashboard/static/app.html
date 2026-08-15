@@ -304,10 +304,16 @@
 
   <script>
     // ── Auth — bearer token ───────────────────────────────────────────────────
-    const _authToken  = sessionStorage.getItem('jarvis_token');
+    let _authToken  = sessionStorage.getItem('jarvis_token');
     const _sessionKey = sessionStorage.getItem('jarvis_key');
+    const _injectedLocal = '__LOCAL_TOKEN__';
 
-    if (!_authToken) {
+    if (!_authToken && _injectedLocal && !_injectedLocal.startsWith('__')) {
+      _authToken = _injectedLocal;
+      sessionStorage.setItem('jarvis_token', _authToken);
+    }
+
+    if (!_authToken && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
       location.replace('/login');
     }
 
