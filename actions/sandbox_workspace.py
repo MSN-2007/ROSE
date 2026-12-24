@@ -96,6 +96,10 @@ if __name__ == "__main__":
         harness_file.write_text(harness_content, encoding="utf-8")
 
         t0 = time.time()
+        from core.code_check import check_python, refusal
+        if why := refusal(check_python(code)):
+            return SandboxRunResult(ok=False, run_id=ws.name, stdout="", stderr=why, exit_code=1, duration_sec=0.0,
+                                    workspace_dir=str(ws), output_files=[])
         try:
             proc = subprocess.run(
                 [sys.executable, str(harness_file)],

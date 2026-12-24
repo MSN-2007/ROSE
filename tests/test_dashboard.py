@@ -184,7 +184,7 @@ def test_conversations_activity_and_logs(server, local):
     assert local.post(f"/api/conversations/{first['id']}/open").json()["ok"] and seen[-1][0]["text"] == "Hello"
     assert local.delete(f"/api/conversations/{first['id']}").json()["ok"] and local.get("/api/conversations").json()["conversations"] == []
     assert local.post("/api/conversations/999/open").json() == {"ok": False}
-    assert local.get("/api/activity?problems=true").json() == {"runs": []} and "lines" in local.get("/api/logs").json()
+    assert local.get("/api/activity?problems=true").json()["runs"] == [] and "lines" in local.get("/api/logs").json()
 
 
 def test_a_busy_engine_keeps_the_conversation(server, local):

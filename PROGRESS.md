@@ -537,3 +537,17 @@
 - Where a computer can't report the last key or mouse use, ROSE goes by its own ten quiet minutes.
 **Open questions / blockers:** Every item left in FEATURES.md is a proposal that needs the user's yes.
 **Next recommended task:** Try the idle queue and the microphone on a real Windows computer. Windows is the only target now.
+
+---
+
+## Session 21 — 2026-12-24 — 404Vardan (cloud session)
+
+**Worked on:** The nine proposed additions, now Phase 8 in FEATURES.md.
+**Status change:** Seven `[ ] -> [x]`. Meetings and the activity report `[ ] -> [~]`.
+**Files touched:** see the matching entry in `LOGS.md`
+**Tests:** 474 passed, 4 skipped on Linux
+**Decisions/assumptions made:**
+- "Do everything" was taken as the yes these items were waiting for.
+- Events are saved as calendar files, because no connected calendar can be written to.
+**Open questions / blockers:** none
+**Next recommended task:** Use it on the real Windows computer: microphone, a meeting, sorting Downloads.

@@ -22,6 +22,7 @@ from typing import Any, Awaitable, Callable
 import numpy as np
 
 from actions.coder import TOOLS as CODE_TOOLS
+from core.meeting import get_recorder
 from actions.trace_logger import current_run, get_trace_logger
 from core import learning
 from core.fast_intents import match_fast_intent
@@ -468,7 +469,8 @@ class LocalOrchestrator:
             self._utterance(audio, woken)
 
     def _mic_callback(self, indata: np.ndarray, frames: int, time_info: Any, status: Any) -> None:
-        if self._speaker.speaking or self.phone_active or (self._ui and self._ui.muted):
+        # During a recorded meeting, what people say is for the notes and not for ROSE.
+        if self._speaker.speaking or self.phone_active or get_recorder().recording or (self._ui and self._ui.muted):
             self._mic.reset()
             self._woken = False
             if self._listener:

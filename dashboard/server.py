@@ -64,6 +64,7 @@ _SETTINGS: dict[str, tuple[type, Any]] = {
     "llm_context": (int, 8192), "llm_thinking": (bool, False), "embed_model": (str, ""), "image_url": (str, "http://127.0.0.1:7860"),
     "tts_engine": (str, "kokoro"), "stt_model": (str, "base"), "stt_language": (str, ""), "wake_word_enabled": (bool, False),
     "morning_brief_enabled": (bool, True), "proactive_enabled": (bool, True), "learning_enabled": (bool, True),
+    "quiet_from": (str, ""), "quiet_to": (str, ""),
 }
 _CHOICES = {"mode": {"local", "gemini"}, "llm_provider": {"ollama", "openai"}, "tts_engine": {"kokoro", "edgetts", "xtts", "off"},
             "stt_language": {"", "en", "hi", "en+hi"}, "stt_model": {"tiny", "base", "small", "medium", "large-v3"}}
@@ -84,6 +85,7 @@ class DashboardServer:
         self._failures: dict[str, list[float]] = {}
         self._clients: dict[WebSocket, str] = {}
         self.conversations = Conversations()
+        self._thinking = False   # so a phone that joins mid-answer shows it
         self._command_queue: asyncio.Queue[str] = asyncio.Queue()
         self._phone_audio_queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=200)
         self._connect_callback: Callable[[], None] | None = None
@@ -131,6 +133,8 @@ class DashboardServer:
         return True
 
     async def broadcast(self, msg: dict[str, Any]) -> None:
+        if msg.get("type") == "thinking":
+            self._thinking = bool(msg.get("on"))
         if msg.get("type") in ("log", "learned"):
             try:
                 await asyncio.to_thread(self.conversations.add, msg)
@@ -381,7 +385,9 @@ class DashboardServer:
         @app.get("/api/activity", dependencies=api)
         async def activity(problems: bool = False) -> dict:
             from actions.trace_logger import get_trace_logger
-            return {"runs": await asyncio.to_thread(get_trace_logger().get_runs, 40, problems)}
+            log = get_trace_logger()
+            runs, report = await asyncio.to_thread(lambda: (log.get_runs(40, problems), log.report(7)))
+            return {"runs": runs, "report": report}
 
         @app.delete("/api/activity", dependencies=api)
         async def activity_clear() -> dict:
@@ -398,6 +404,7 @@ class DashboardServer:
         async def overview() -> dict:
             from actions.security_broker import get_security_broker
             from core.llm_client import get_llm_provider, get_llm_settings, is_local_url, llm_headers
+            from core.meeting import get_recorder
             from memory.config_manager import get_mode
 
             def collect() -> dict:
@@ -415,8 +422,60 @@ class DashboardServer:
                 return {"mode": get_mode(), "model": model, "model_online": online, "models": models, "cloud": cloud,
                         "cpu": psutil.cpu_percent(interval=0.1), "ram": psutil.virtual_memory().percent,
                         "disk": psutil.disk_usage(str(BASE_DIR)).percent}
-            return {**await asyncio.to_thread(collect), "pending": len(get_security_broker().get_pending_approvals()),
+            return {**await asyncio.to_thread(collect), "pending": len(get_security_broker().get_pending_approvals()), "meeting": get_recorder().state(),
                     "assistant_name": load_api_keys().get("assistant_name") or "ROSE"}
+
+        # Meetings
+        @app.get("/api/meetings", dependencies=api)
+        async def meetings() -> dict:
+            from core.meeting import get_recorder, list_meetings
+            return {**get_recorder().state(), "meetings": await asyncio.to_thread(list_meetings)}
+
+        @app.get("/api/meetings/text", dependencies=api)
+        async def meeting_text(name: str) -> dict:
+            from core.meeting import read_meeting
+            try:
+                return {"ok": True, "text": await asyncio.to_thread(read_meeting, name)}
+            except ValueError as e:
+                raise HTTPException(404, str(e)) from None
+
+        @app.delete("/api/meetings", dependencies=api)
+        async def meeting_delete(name: str) -> dict:
+            from core.meeting import delete_meeting
+            try:
+                return {"ok": await asyncio.to_thread(delete_meeting, name)}
+            except ValueError as e:
+                raise HTTPException(404, str(e)) from None
+
+        @app.post("/api/meetings/{action}", dependencies=api)
+        async def meeting_act(action: str, data: dict = Depends(body)) -> dict:
+            if action not in ("start", "stop"):
+                raise HTTPException(404, "Use start or stop.")
+            return await tool("meeting", {"action": action, "title": str(data.get("title") or "")[:80]})
+
+        # Study cards
+        @app.get("/api/study", dependencies=api)
+        async def study_get(deck: str = "") -> dict:
+            from actions.study import decks, next_card
+            return await asyncio.to_thread(lambda: {"decks": decks(), "card": next_card(deck)})
+
+        @app.post("/api/study/make", dependencies=api)
+        async def study_make(data: dict = Depends(body)) -> dict:
+            return await tool("study", {"action": "make", "topic": str(data.get("topic") or "")[:200],
+                                        "path": str(data.get("path") or ""), "count": data.get("count") or 8})
+
+        @app.post("/api/study/answer", dependencies=api)
+        async def study_answer(data: dict = Depends(body)) -> dict:
+            from actions.study import answer_card
+            try:
+                return {"ok": True, "days": await asyncio.to_thread(answer_card, int(data.get("card") or 0), str(data.get("grade")))}
+            except (TypeError, ValueError) as e:
+                raise HTTPException(400, str(e)) from None
+
+        @app.delete("/api/study", dependencies=api)
+        async def study_delete(deck: str) -> dict:
+            from actions.study import remove_deck
+            return {"ok": await asyncio.to_thread(remove_deck, deck) > 0}
 
         # Voice to text
         @app.post("/api/transcribe", dependencies=api)
@@ -782,6 +841,8 @@ class DashboardServer:
                     raise HTTPException(400, f"{key} has the wrong type.") from None
                 if key in _CHOICES and value not in _CHOICES[key]:
                     raise HTTPException(400, f"{key} can't be '{value}'.")
+                if key in ("quiet_from", "quiet_to") and value and not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", value):
+                    raise HTTPException(400, "Times look like 22:30.")
                 if key == "chat_days" and not 8 <= value <= 3650:
                     raise HTTPException(400, "Choose between 8 and 3650 days.")
                 if key in ("llm_url", "image_url") and not re.match(r"https?://", str(value)):
@@ -827,6 +888,8 @@ class DashboardServer:
             try:
                 await ws.send_json({"type": "history", "items": self.conversations.items()})
                 self._clients[ws] = token
+                if self._thinking:
+                    await ws.send_json({"type": "thinking", "on": True})
                 while True:
                     data = await ws.receive_json()
                     text = str(data.get("text", "")).strip()

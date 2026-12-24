@@ -1029,6 +1029,155 @@ TOOL_DECLARATIONS = [
             ]
         }
     },
+    {
+        "name": "sort_files",
+        "description": "Sorts the files of a folder such as Downloads by what they are about. Always call plan first and show the user the plan. apply and undo need approval.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "action": {
+                    "type": "STRING",
+                    "description": "plan | apply | undo"
+                },
+                "folder": {
+                    "type": "STRING",
+                    "description": "Folder for plan (default: downloads)"
+                },
+                "plan": {
+                    "type": "STRING",
+                    "description": "For apply: the plan's id (default: the newest plan)"
+                }
+            },
+            "required": [
+                "action"
+            ]
+        }
+    },
+    {
+        "name": "meeting",
+        "description": "Records a meeting with this computer's microphone, then writes it down and sums it up locally. start needs approval. After start, wait for the user to say it is over.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "action": {
+                    "type": "STRING",
+                    "description": "start | stop | status | list"
+                },
+                "title": {
+                    "type": "STRING",
+                    "description": "Name of the meeting, for start"
+                }
+            },
+            "required": [
+                "action"
+            ]
+        }
+    },
+    {
+        "name": "money",
+        "description": "Reads a bank export (CSV or Excel) and adds up money in and out, by kind and month, with regular payments. It can't pay or change anything.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "path": {
+                    "type": "STRING",
+                    "description": "Full path of the bank export"
+                }
+            },
+            "required": [
+                "path"
+            ]
+        }
+    },
+    {
+        "name": "study",
+        "description": "Question cards from the user's own notes, repeated just before they are forgotten. Use it to make cards and to quiz the user.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "action": {
+                    "type": "STRING",
+                    "description": "make | next | answer | list | remove"
+                },
+                "topic": {
+                    "type": "STRING",
+                    "description": "Topic of the cards, for make, next and remove"
+                },
+                "path": {
+                    "type": "STRING",
+                    "description": "For make: a file to use instead of the saved documents"
+                },
+                "count": {
+                    "type": "INTEGER",
+                    "description": "For make: how many cards, 1 to 20 (default: 8)"
+                },
+                "card": {
+                    "type": "INTEGER",
+                    "description": "For answer: the card's number"
+                },
+                "grade": {
+                    "type": "STRING",
+                    "description": "For answer: again (wrong) | hard | good | easy"
+                }
+            },
+            "required": [
+                "action"
+            ]
+        }
+    },
+    {
+        "name": "spot_tasks",
+        "description": "Finds dates, flights and recipes in a text, a picture or the screen, and saves them as a calendar file or on the grocery list. Add something only after the user agreed.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "action": {
+                    "type": "STRING",
+                    "description": "find | add_event | add_groceries | groceries | clear_groceries"
+                },
+                "text": {
+                    "type": "STRING",
+                    "description": "For find: the text. For add_groceries: the items, separated by ;"
+                },
+                "path": {
+                    "type": "STRING",
+                    "description": "For find: a picture. Without text and path it reads the screen"
+                },
+                "title": {
+                    "type": "STRING",
+                    "description": "For add_event: name of the event"
+                },
+                "start": {
+                    "type": "STRING",
+                    "description": "For add_event: 2027-01-31T18:30, or 2027-01-31 for a whole day"
+                },
+                "minutes": {
+                    "type": "INTEGER",
+                    "description": "For add_event: length (default: 60)"
+                },
+                "place": {
+                    "type": "STRING",
+                    "description": "For add_event: where"
+                }
+            },
+            "required": [
+                "action"
+            ]
+        }
+    },
+    {
+        "name": "activity_report",
+        "description": "Says what ROSE ran lately, on which model and computer, how long it took and what failed.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "days": {
+                    "type": "INTEGER",
+                    "description": "How many days back (default: 7)"
+                }
+            }
+        }
+    },
 ]
 
 

@@ -202,6 +202,9 @@ flowchart LR
     I --> B
 ```
 
+- `core/code_check.py` reads code a model wrote before ROSE runs it, and refuses hidden code, saved keys and disk wiping. It catches obvious cases only, so approval stays.
+- `core/meeting.py` writes microphone sound straight to disk, then transcribes it. While it records, the voice engines get no sound.
+- `core/notices.py` decides when ROSE may speak up unasked.
 - `core/agent_skills.py` reads `SKILL.md` files. Only names and descriptions go in the prompt. The full text loads when it is needed.
 - `core/learning.py` turns corrections into rules. It reads only your own words, never web pages or files, so those can't plant instructions.
 - Tools that failed in most of their recent calls are named in the prompt until they work again.

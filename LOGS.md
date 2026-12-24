@@ -235,3 +235,14 @@ Copy and append this template under **Agent Activity Log** (newest entries at th
   - A tool that fails must raise, not return a sentence. Otherwise an instant command answers "Volume's at 30%" when nothing changed.
   - A call that needs approval but lacks a required detail goes back to the model and never reaches the user.
 - **Handoff / Next Step:** Merged to `main`. Windows: 433 passed, 4 skipped. The user then asked for Windows only, so macOS was removed from the automatic tests.
+
+### [2026-12-24 19:50 UTC] — 404Vardan (cloud session) — The nine proposed additions
+- **Branch / Commit:** `main`
+- **Scope:** Handoff, file sorting, meetings, money, notices, study cards, code check, spotted tasks, activity report. The user approved them with "do everything".
+- **Files Touched:** `core/code_check.py`, `core/meeting.py`, `core/notices.py`, `actions/sort_files.py`, `actions/money.py`, `actions/study.py`, `actions/spot_tasks.py` (all new), `actions/trace_logger.py`, `memory/db.py`, tool registration, `main.py`, `ui.py`, `dashboard/`, three skills, `tests/test_daily_helpers.py`, `tests/test_code_check.py`. In the locked `core/prompting.py`: six keyword lines only.
+- **Verification:** 474 passed, 4 skipped on Linux. In a browser with a stand-in model: desktop and phone together, a meeting from a recorded voice through real Whisper, a study session, quiet hours.
+- **Decisions / Gotchas:**
+  - Database step 4 adds `cards` and `runs.engine`.
+  - The microphone is taken from both voice engines while a meeting is recorded, or ROSE would answer the people in it.
+  - The code check's patterns for disk wiping and folder deletion have no test, because the samples would be real commands.
+- **Handoff / Next Step:** Try a real microphone on Windows, the red label in the desktop window, and how well a real model picks the new tools.

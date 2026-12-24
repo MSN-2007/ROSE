@@ -47,6 +47,9 @@ def _run_entry(root: Path, entry: str, timeout: int) -> tuple[bool, str]:
         return True, "Not run: no runnable entry point."
     if not shutil.which(runner[0]):
         return True, f"Not run: {runner[0]} is not installed."
+    from core.code_check import check_folder
+    if why := check_folder(root):
+        return False, why
     try:
         res = subprocess.run([*runner, entry], cwd=root, capture_output=True, text=True,
                              timeout=timeout, stdin=subprocess.DEVNULL)

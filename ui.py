@@ -2823,6 +2823,12 @@ class MainWindow(QMainWindow):
         lay.addLayout(mid)
         lay.addStretch()
 
+        self._rec_lbl = QLabel("● RECORDING MEETING")
+        self._rec_lbl.setFont(QFont("Courier New", 10, QFont.Weight.Bold))
+        self._rec_lbl.setStyleSheet("color: white; background: #c0182b; border-radius: 4px; padding: 5px 9px;")
+        self._rec_lbl.setVisible(False)
+        lay.addWidget(self._rec_lbl)
+
         right_col = QVBoxLayout(); right_col.setSpacing(2)
         self._clock_lbl = QLabel("00:00:00")
         self._clock_lbl.setFont(QFont("Courier New", 14, QFont.Weight.Bold))
@@ -2840,6 +2846,10 @@ class MainWindow(QMainWindow):
     def _tick_clock(self):
         self._clock_lbl.setText(time.strftime("%H:%M:%S"))
         self._date_lbl.setText(time.strftime("%a %d %b %Y"))
+        from core.meeting import get_recorder
+        on = get_recorder().recording
+        if on == self._rec_lbl.isHidden():
+            self._rec_lbl.setVisible(on)
 
     def _build_left_panel(self) -> QWidget:
         w = QWidget()

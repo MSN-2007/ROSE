@@ -73,6 +73,15 @@ _MIGRATIONS = [
     CREATE INDEX archives_by_conversation ON archives(conversation_id);
     CREATE TABLE notes (name TEXT PRIMARY KEY, value TEXT NOT NULL);
     """,
+    # Study cards, and which model answered a request.
+    """
+    CREATE TABLE cards (
+        id INTEGER PRIMARY KEY, deck TEXT NOT NULL, question TEXT NOT NULL, answer TEXT NOT NULL,
+        due REAL NOT NULL, days REAL NOT NULL DEFAULT 0, ease REAL NOT NULL DEFAULT 2.5,
+        reviews INTEGER NOT NULL DEFAULT 0, lapses INTEGER NOT NULL DEFAULT 0);
+    CREATE INDEX cards_by_due ON cards(due);
+    ALTER TABLE runs ADD COLUMN engine TEXT NOT NULL DEFAULT '';
+    """,
 ]
 
 # Newest rows kept per table; older ones are removed when ROSE starts. Old chats go through memory/archive.py instead.
@@ -271,3 +280,15 @@ def get_db() -> Database:
         if _db is None or _db.path != DB_PATH:
             _db = Database(DB_PATH)
         return _db
+
+
+def read_note(name: str, default: Any) -> Any:
+    """A small value kept between runs, such as the grocery list."""
+    row = get_db().one("SELECT value FROM notes WHERE name=?", (name,))
+    return json.loads(row["value"]) if row else default
+
+
+def keep_note(name: str, value: Any) -> None:
+    with get_db().write() as db:
+        db.execute("INSERT INTO notes(name, value) VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",
+                   (name, json.dumps(value, ensure_ascii=False)))

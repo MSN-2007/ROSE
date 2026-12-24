@@ -243,7 +243,8 @@ def _build(description, language, output_path, args, timeout, speak=None, player
         if player:
             player.write_log(f"[Code] Attempt {attempt}...")
 
-        last_output = _run_file(path, args, timeout)
+        from core.code_check import check_code, refusal
+        last_output = refusal(check_code(code, path.suffix)) or _run_file(path, args, timeout)
 
         if not _has_error(last_output):
             msg = (

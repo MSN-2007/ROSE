@@ -44,6 +44,12 @@ _ACTIONS: dict[str, tuple[str, str]] = {
     "smart_home": ("actions.smart_home", "smart_home"),
     "shopping_cart": ("actions.purchase_assistant", "shopping_cart"),
     "ocr": ("actions.ocr", "ocr"),
+    "sort_files": ("actions.sort_files", "sort_files"),
+    "money": ("actions.money", "money"),
+    "study": ("actions.study", "study"),
+    "spot_tasks": ("actions.spot_tasks", "spot_tasks"),
+    "meeting": ("core.meeting", "meeting"),
+    "activity_report": ("actions.trace_logger", "activity_report"),
     "use_skill": ("core.agent_skills", "use_skill"),
     "create_skill": ("core.agent_skills", "create_skill"),
     "learn_lesson": ("core.learning", "learn_lesson"),
@@ -91,11 +97,18 @@ class ToolDispatcher:
 
         if name == "smart_home":
             self._resolve_device(args)
+        if name == "sort_files" and args.get("action") == "apply" and not args.get("plan"):
+            from memory.db import read_note
+            args["plan"] = read_note("sort_plan", {}).get("id", "")   # the plan the user sees is the one that runs
         if missing := self._missing(name, args):
             self._local.status = "error"
             return f"{name} was not run: {', '.join(missing)} is missing. Call it again with every detail."
         description = self._describe(name, args)
         concern = "" if by_user else self.outside.concern(name, args)
+        if name == "run_command":
+            from core.code_check import check_code
+            if problems := check_code(str(args.get("command") or ""), ".sh"):
+                concern = f"Careful: this command {' and '.join(problems)}."
         approved = bool(concern) or self._broker.classify_tier(name, args) >= 2
         run_id = current_run.get()   # an approved step may run later, on another thread
         res = self._broker.request_execution(
@@ -154,6 +167,14 @@ class ToolDispatcher:
             return f"{verb.capitalize()} {args.get('path', 'a file')}"   # the preview holds the full change
         elif name == "write_3d_page":
             return f"Write the 3D page {args.get('path', '')}".strip()
+        elif name == "sort_files":
+            args.pop("plan", None)
+            lead = {"apply": "sort files into folders", "undo": "put sorted files back"}.get(args.pop("action", ""), "plan sorting files")
+        elif name == "meeting" and args.get("action") == "start":
+            args.pop("action")
+            lead = "record a meeting with this computer's microphone"
+        elif name == "money":
+            lead = f"read the bank export {args.pop('path', '?')} and send the totals to the model provider"
         elif name == "run_command":
             lead = f"run: {args.pop('command', '?')}"
         elif name == "dev_agent":

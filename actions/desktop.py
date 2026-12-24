@@ -89,6 +89,10 @@ def _execute_generated_code(code: str, player=None) -> str:
         lines = code.split("\n")
         code  = "\n".join(lines[1:-1]).strip()
 
+    from core.code_check import check_python, refusal
+    if why := refusal(check_python(code)):
+        return why
+
     sandbox      = _build_sandbox()
     output_lines = []
     sandbox["__builtins__"]["print"] = lambda *a: output_lines.append(" ".join(str(x) for x in a))

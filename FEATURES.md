@@ -78,13 +78,16 @@ Agents: only build items under "Core roadmap." Items under "Proposed additions" 
 - [x] Agent loop guards: stop button, repeated calls, unreadable arguments, skill tools (ref: core/local_orchestrator.py)
 - [x] OS startup registration: "Start with this computer" in Settings (tested against a stand-in home folder) (ref: actions/startup_manager.py)
 
+## Phase 8 — Everyday helpers (approved by the user on 2026-12-24)
+- [x] Session handoff between desktop and phone: one conversation, and a device that joins mid-answer sees that ROSE is working (ref: dashboard/server.py)
+- [x] File organiser that sorts by what files are about: plan, one approval, undo. It reads names and document text, not pictures (ref: actions/sort_files.py)
+- [~] Meeting companion: approval, red bar on every screen, local transcript and summary. Tried with a recorded voice, not yet with a real microphone (ref: core/meeting.py)
+- [x] Read-only money overview from bank exports, apart from shopping; asks first when the model is in the cloud (ref: actions/money.py)
+- [x] Notification batching: headlines are held and told together, less often when ignored, never in quiet hours (ref: core/notices.py)
+- [x] Study cards from your own notes, with spaced repetition (ref: actions/study.py)
+- [x] Check on generated code before ROSE runs it. It catches the obvious cases and is not a sandbox (ref: core/code_check.py)
+- [x] Dates, flights and recipes found on request, saved as a calendar file or on the grocery list (ref: actions/spot_tasks.py)
+- [~] Report of what ran, on which model, for how long. Gemini voice requests are not counted, only their tools (ref: actions/trace_logger.py)
+
 ## Proposed additions (not yet approved — confirm with user before building)
-- [ ] Session handoff between desktop and mobile
-- [ ] Semantic file organizer (auto-tag Downloads by content via OCR/RAG)
-- [ ] Meeting/call companion (local transcription + summary, visible recording indicator)
-- [ ] Read-only financial visibility assistant (kept in a separate trust boundary from purchase automation)
-- [ ] Adaptive notification triage/batching
-- [ ] Study partner / active-recall tutor over personal notes
-- [ ] Static analysis pass (bandit/semgrep) on any auto-generated or auto-healed script before it gets shell/file access
-- [ ] Ambient task detection from OCR (flight confirmation → calendar, recipe → grocery list)
-- [ ] Compute-aware job scheduler reporting (what ran where, cluster utilization)
+None at the moment.

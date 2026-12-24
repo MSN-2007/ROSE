@@ -84,6 +84,7 @@ class SecurityBroker:
         "recall_chats":           0,
         "ocr":                    0,
         "daily_briefing":         0,
+        "activity_report":        0,
         "read_connector":         0,
         # Skills (all read-only)
         "calculator":             0,
@@ -139,6 +140,11 @@ class SecurityBroker:
         "write_code":             2,   # a new file inside the workspace → Tier 1
         "write_3d_page":          2,   # the same rule as write_code
         "edit_code":              2,
+        "sort_files":             2,   # moves files; planning → Tier 0
+        "meeting":                2,   # records people; stop, status and list → lower
+        "money":                  2,   # Tier 0 while the model runs on this computer
+        "study":                  2,   # deletes cards; the rest → lower
+        "spot_tasks":             2,   # find and saving a new file → lower
         "run_command":            2,   # shell command in the workspace
         "code_helper":            2,   # write/run code
         "dev_agent":              2,   # sandboxed coding agent
@@ -299,6 +305,22 @@ class SecurityBroker:
 
         if tool_name == "schedule_task":
             return 0 if action == "list" else 1
+
+        if tool_name == "sort_files":
+            return 0 if action in ("plan", "") else 2
+
+        if tool_name == "meeting":
+            return {"status": 0, "list": 0, "": 0, "stop": 1}.get(action, 2)
+
+        if tool_name == "money":
+            from actions.money import is_private
+            return 0 if is_private() else 2
+
+        if tool_name == "study":
+            return {"next": 0, "list": 0, "": 0, "make": 1, "answer": 1}.get(action, 2)
+
+        if tool_name == "spot_tasks":
+            return {"find": 0, "groceries": 0, "": 0, "add_event": 1, "add_groceries": 1}.get(action, 2)
 
         if tool_name == "obsidian":
             return 0 if action in ("search", "read", "list", "") else 1
@@ -514,6 +536,12 @@ class SecurityBroker:
                 "action": action,
                 "spoken_summary": f"I have staged the {action} of {path}. Please confirm to commit this change.",
             }
+
+        if tool_name == "sort_files":
+            from actions.sort_files import preview
+            plan = preview(params)
+            return {"type": "file_plan", "title": description, "diff": plan[:20_000],
+                    "spoken_summary": "I have a plan for sorting your files. Please check it first."}
 
         # Generic System Command Preview
         return {

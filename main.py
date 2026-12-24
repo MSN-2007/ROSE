@@ -33,6 +33,8 @@ import traceback
 from datetime import datetime
 from typing import Any
 
+from core.meeting import get_recorder
+from core.notices import Notices, in_quiet_hours
 from actions.background_monitor import check_all as monitor_check_all, list_monitors
 from actions.proactive import ProactiveEngine
 from actions.security_broker import get_security_broker
@@ -101,12 +103,19 @@ class RoseApp:
         self.ui.on_text_command   = self._on_text_command
         self.ui.on_remote_clicked = self._on_remote_clicked
         self.ui.on_interrupt      = self.interrupt
+        self._notices             = Notices()
+        get_recorder().on_change  = self._on_recording
 
     def _spawn(self, coro: Any) -> asyncio.Task:
         task = asyncio.ensure_future(coro)
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
         return task
+
+    def _on_recording(self, state: dict[str, Any]) -> None:
+        """Called from any thread when a meeting recording starts or stops."""
+        self.ui.write_log("SYS: Recording a meeting." if state["recording"] else "SYS: Writing the meeting down." if state["busy"] else "SYS: Not recording.")
+        self._post(self._broadcast({"type": "meeting", **state}))
 
     # ── Input: every text, voice, dashboard and scheduled request ────────────
 
@@ -117,6 +126,7 @@ class RoseApp:
             return
         if source == "user":
             self._last_user_speech = time.monotonic()
+            self._notices.heard_user()
             await self._broadcast({"type": "log", "speaker": "user", "text": text})
             decision = self._broker.match_reply(text)
             if decision and self._broker.get_pending_approvals():
@@ -319,7 +329,7 @@ class RoseApp:
         def callback(indata, frames, time_info, status):
             with self._speaking_lock:
                 jarvis_speaking = self._is_speaking
-            if not jarvis_speaking and not self.ui.muted and not self._phone_active:
+            if not jarvis_speaking and not self.ui.muted and not self._phone_active and not get_recorder().recording:
                 data = indata.tobytes()
                 loop.call_soon_threadsafe(self._queue_audio, {"data": data, "mime_type": "audio/pcm"})
 
@@ -752,6 +762,7 @@ class RoseApp:
 
     async def _voice_command(self, text: str) -> None:
         self._last_user_speech = time.monotonic()
+        self._notices.heard_user()
         decision = self._broker.match_reply(text)
         if decision and self._broker.get_pending_approvals():
             await asyncio.to_thread(self._broker.answer_pending, decision, "voice")
@@ -820,7 +831,7 @@ class RoseApp:
 
     def _quiet_for(self, seconds: float) -> bool:
         """True when nobody is talking and the user has been silent for a while."""
-        if self._is_speaking or (self._local_orch and self._local_orch.is_busy):
+        if self._is_speaking or get_recorder().recording or (self._local_orch and self._local_orch.is_busy):
             return False
         return (self.session or self._local_orch) is not None and time.monotonic() - self._last_user_speech >= seconds
 
@@ -836,27 +847,30 @@ class RoseApp:
             await asyncio.sleep(10)
             alert = await asyncio.to_thread(self._sys_monitor.check)
             if alert and self._quiet_for(10):
-                await self._safely("Monitor", self.submit(alert, "system"))
+                await self._safely("Monitor", self.submit(alert, "system", speak=not in_quiet_hours()))
 
     async def _run_background_monitor(self) -> None:
-        """Check watched topics; mention new headlines when the user is not busy."""
+        """Check watched topics. New headlines wait and are told together, at a good moment."""
         await asyncio.sleep(300)
+        next_check = 0.0
         while True:
-            if self._quiet_for(30):
-                try:
+            try:
+                if time.monotonic() >= next_check:
+                    next_check = time.monotonic() + 1800
                     for alert in await asyncio.to_thread(monitor_check_all):
-                        await self.submit(f"{alert}\n\nTell the user in one short sentence in "
-                                          f"{_user_language() or 'English'}.", "system")
-                        await asyncio.sleep(6)
-                except Exception as e:
-                    print(f"[Monitor] {e}")
-            await asyncio.sleep(1800)
+                        self._notices.add(alert)
+                if self._quiet_for(30) and (held := self._notices.take()):
+                    await self.submit("\n\n".join(held) + f"\n\nTell the user about {'this' if len(held) == 1 else 'these together'} in "
+                                      f"{len(held)} short sentence{'' if len(held) == 1 else 's'} in {_user_language() or 'English'}.", "system")
+            except Exception as e:
+                print(f"[Monitor] {e}")
+            await asyncio.sleep(60)
 
     async def _run_proactive_mode(self) -> None:
         """After a long silence, let the model decide whether to say something useful."""
         while True:
             await asyncio.sleep(60)
-            if (not load_api_keys().get("proactive_enabled", True) or not self._quiet_for(0)
+            if (not load_api_keys().get("proactive_enabled", True) or in_quiet_hours() or not self._quiet_for(0)
                     or not self._proactive.should_trigger(self._last_user_speech)):
                 continue
             self._proactive.mark_triggered()

@@ -219,6 +219,7 @@ function handle(ev) {
     case "thinking": if (ev.on) setState("thinking"); else rest(); break;
     case "delta": draft = (draft ? draft + " " : "") + ev.text; renderLog(); break;
     case "tool": showTool(ev); break;
+    case "meeting": showRecording(ev); if (current === "meetings") void show("meetings", false); break;
     case "approval": settleStep(ev); void refreshPending(); if (current === "approvals") void show("approvals", false); break;
   }
 }
@@ -259,8 +260,18 @@ async function refreshPending() {
   box.replaceChildren(h("span", {}, pending.length > 1 ? `${pending.length} actions need your approval.` : `Needs your approval: ${first.description}`),
     h("button", { onclick: () => show("approvals") }, pending.length > 1 ? "Review them" : "Review it"));
 }
+// While a meeting is recorded, every page on every device says so.
+function showRecording(m) {
+  const bar = $("recording");
+  bar.hidden = !m?.recording;
+  if (m?.recording) bar.replaceChildren(h("span", {}, "Recording a meeting on ROSE's computer"), h("button", { onclick: stopMeeting }, "Stop and write it down"));
+}
+function stopMeeting() {
+  toast("The microphone is off. Writing it down can take a few minutes.");
+  void act(api("/api/meetings/stop", { body: {} }), "The meeting notes are ready.", false).then(() => { if (current === "meetings") void show("meetings", false); });
+}
 let engine = null;
-async function refreshEngine() { engine = await api("/api/overview"); drawNav(); }
+async function refreshEngine() { engine = await api("/api/overview"); drawNav(); showRecording(engine.meeting); }
 
 // ── Microphone ─────────────────────────────────────────────────────────────
 let mic = null, dictation = null;
@@ -652,6 +663,34 @@ const views = {
         form("Add documents", (v) => act(api("/api/knowledge", { body: v }), (r) => `Added ${r.files} files.`), field("File or folder", "path", { required: true }, "Full path on the computer running ROSE. Text, PDF, Word and code files work. ROSE keeps a searchable copy; files with passwords or keys in the name are skipped."))));
   } },
 
+  study: { name: "Study", async draw() {
+    const d = await api("/api/study"), card = d.card, due = (d.decks || []).reduce((n, x) => n + x.due, 0);
+    const grade = (g) => api("/api/study/answer", { body: { card: card.id, grade: g } }).then((r) => { if (r.ok === false) toast(r.error); void show("study", false); });
+    const answer = card && h("div", { class: "block", hidden: true }, h("p", { class: "answer" }, card.answer), h("p", { class: "hint" }, "How well did you know it?"),
+      h("div", { class: "row" }, [["again", "Not yet"], ["hard", "Hardly"], ["good", "Yes"], ["easy", "Easily"]].map(([g, t]) => h("button", { onclick: () => grade(g) }, t))));
+    const reveal = card && h("button", { class: "primary", onclick: () => { answer.hidden = false; reveal.hidden = true; answer.querySelector("button").focus(); } }, "Show the answer");
+    const upcoming = (d.decks || []).map((x) => x.next_due).sort((a, b) => a - b)[0];
+    return page("Study", "Questions from your own notes. Each one comes back just before you would forget it.",
+      card ? block(`${due} to go`, h("article", { class: "approval" }, h("p", { class: "hint" }, card.deck), h("h2", {}, card.question), h("div", {}, reveal), answer))
+        : block(null, empty(d.decks?.length ? `All done for now. The next card is due ${when(upcoming * 1000)}.` : "No cards yet. Make some below.")),
+      block("Make cards", form("Make cards", async (v) => { toast("Writing questions. This can take a minute."); await act(api("/api/study/make", { body: { ...v, count: Number(v.count) } }), "The cards are ready."); },
+        field("Topic", "topic", { placeholder: "Photosynthesis" }, "ROSE looks for it in the documents you added on the Memory page."),
+        field("Or one file", "path", {}, "Full path of a PDF, Word or text file on the computer running ROSE."),
+        field("How many", "count", { type: "number", min: 1, max: 20, value: 8 }))),
+      block("Topics", rows(d.decks, (x) => li(x.deck, `${x.cards} cards, ${x.due} due`, remove("Delete", `/api/study?deck=${encodeURIComponent(x.deck)}`)), "Nothing here yet.")));
+  } },
+
+  meetings: { name: "Meetings", async draw() {
+    const d = await api("/api/meetings"), text = h("div", {});
+    const open = async (name) => { const r = await api(`/api/meetings/text?name=${encodeURIComponent(name)}`); text.replaceChildren(...(r.ok ? rich(r.text) : [empty(r.error)])); text.scrollIntoView({ block: "nearest" }); };
+    return page("Meetings", "ROSE records with the microphone of the computer it runs on, writes down what was said and sums it up. Nothing leaves that computer unless you use a cloud model. The recording is deleted once the notes are saved.",
+      block(null, d.recording ? h("div", { class: "row" }, h("button", { class: "primary", onclick: stopMeeting }, "Stop and write it down"), h("span", { class: "hint" }, `Recording since ${when(d.started * 1000)}`))
+        : d.busy ? empty("Writing down the last meeting. This page updates when it is ready.")
+        : form("Start recording", (v) => act(api("/api/meetings/start", { body: v }), "Waiting for your approval.").then(refreshPending),
+          field("What is it about?", "title", { placeholder: "Project review" }, "Tell everyone first. People on a call are only heard when their voice comes out of the speakers."))),
+      block("Notes", rows(d.meetings, (m) => li(m.name, when(m.saved * 1000), h("button", { onclick: () => open(m.name) }, "Read"), remove("Delete", `/api/meetings?name=${encodeURIComponent(m.name)}`)), "No meetings yet."), text));
+  } },
+
   connections: { name: "Connections", async draw() {
     const d = await api("/api/connectors");
     return page("Connections", "Accounts ROSE can read from. Passwords and tokens are saved on this computer only.",
@@ -706,6 +745,8 @@ const views = {
       block("This computer", h("table", {}, h("tbody", {}, [["Processor", o.cpu], ["Memory", o.ram], ["Disk", o.disk]].map(([n, v]) => h("tr", {}, h("td", {}, n), h("td", {}, v === undefined ? "Unknown" : `${Math.round(v)}%`)))))),
       block("Language model", h("table", {}, h("thead", {}, h("tr", {}, ["Where", "Requests", "Words in (tokens)", "Words out (tokens)"].map((x) => h("th", {}, x)))),
         h("tbody", {}, [["On this computer", local], ["Cloud", cloud]].map(([n, p]) => h("tr", {}, h("td", {}, n), [p.requests, p.input, p.output].map((x) => h("td", {}, (x || 0).toLocaleString()))))))),
+      block("Last 7 days", a.report?.jobs.length ? h("table", {}, h("thead", {}, h("tr", {}, ["What", "Where", "Requests", "Failed", "Time"].map((x) => h("th", {}, x)))),
+        h("tbody", {}, a.report.jobs.map((j) => h("tr", {}, h("td", {}, { user: "Asked by you", voice: "Asked by you", schedule: "Scheduled", system: "Started by ROSE" }[j.source] || j.source), h("td", {}, j.engine || "Not recorded"), h("td", {}, j.requests), h("td", { class: j.failed ? "bad" : "" }, j.failed), h("td", {}, took(j.seconds)))))) : empty("Nothing ran in the last week.")),
       block("Tools", l.tools?.length ? h("table", {}, h("thead", {}, h("tr", {}, ["Tool", "Used", "Failed", "Average time"].map((x) => h("th", {}, x)))), h("tbody", {}, l.tools.map((x) => h("tr", {}, h("td", {}, x.tool.replaceAll("_", " ")), h("td", {}, x.calls), h("td", { class: x.failures ? "bad" : "" }, x.failures), h("td", {}, took(x.average_ms / 1000)))))) : empty("No tools used yet.")),
       block("App log", h("details", { ontoggle: (e) => { if (e.target.open) void loadLog(); } }, h("summary", {}, "Show the last 200 lines"), log)));
   } },
@@ -732,7 +773,8 @@ const views = {
         field("Speech recognition", "stt_model", { options: [["tiny", "Tiny, fastest"], ["base", "Base"], ["small", "Small"], ["medium", "Medium"], ["large-v3", "Large, most accurate"]], value: s.stt_model }),
         toggle("Wait for a wake phrase", `Only respond after “${s.wake_phrase}”.`, s.wake_word_enabled, null, "wake_word_enabled"),
         h("h2", {}, "Behaviour"), toggle("Learn from me", "Remember corrections and suggest new skills.", s.learning_enabled, null, "learning_enabled"),
-        toggle("Start with this computer", "ROSE opens when you sign in.", s.autostart, null, "autostart"), toggle("Morning briefing", "When ROSE starts.", s.morning_brief_enabled, null, "morning_brief_enabled"), toggle("Speak up now and then", "A short check-in after a long silence.", s.proactive_enabled, null, "proactive_enabled")),
+        toggle("Start with this computer", "ROSE opens when you sign in.", s.autostart, null, "autostart"), toggle("Morning briefing", "When ROSE starts.", s.morning_brief_enabled, null, "morning_brief_enabled"), toggle("Speak up now and then", "A short check-in after a long silence.", s.proactive_enabled, null, "proactive_enabled"),
+        field("Quiet from", "quiet_from", { type: "time", value: s.quiet_from }, "In quiet hours ROSE holds headlines and check-ins, and doesn't read warnings aloud. Leave both empty to turn this off."), field("Quiet until", "quiet_to", { type: "time", value: s.quiet_to })),
       block("Appearance", h("div", { class: "form" }, h("div", {}, h("label", { htmlFor: "theme" }, "Theme"), h("select", { id: "theme", onchange: (e) => { localStorage.setItem("rose_theme", e.target.value); applyTheme(); } }, [["dark", "Dark"], ["light", "Light"], ["auto", "Match this device"]].map(([v, t]) => h("option", { value: v, selected: v === theme }, t)))))),
       wakeBlock(s), cloneBlock(s), phonesBlock(s, away), clusterBlock(group));
   } },

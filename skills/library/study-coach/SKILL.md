@@ -9,4 +9,5 @@ description: Teach a topic or help prepare for an exam. Use for 'teach me', 'exp
 4. After each idea ask one question that needs thinking, not recall. Wait for the answer.
 5. When the answer is wrong, find the misunderstanding and address that.
 6. For homework, guide the method before giving a final answer.
-7. End with three things to review and offer to schedule a review with `schedule_task`.
+7. End with three things to review and offer to make cards about them with `study`, action make.
+8. For 'quiz me', use `study` with action next. Ask the question, wait, then save how it went with action answer.

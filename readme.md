@@ -236,6 +236,48 @@ When memory passes 90%, suggests what is safe to close. System programs and ROSE
 
 </td>
 </tr>
+<tr>
+<td width="50%" valign="top">
+
+**🎧 Remembers meetings**<br>
+Say "record this meeting" and approve it. A red bar shows on every screen until you stop. ROSE writes down what was said, sums it up and deletes the recording. It hears your computer's microphone, so tell everyone first.
+
+</td>
+<td width="50%" valign="top">
+
+**🗂️ Sorts your files**<br>
+"Sort my Downloads" groups files by what they are about: invoices, tickets, study notes. You see the whole plan, approve it once, and can undo it.
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+**🎓 Helps you study**<br>
+Makes question cards from your own notes and asks each one again just before you would forget it.
+
+</td>
+<td width="50%" valign="top">
+
+**💰 Shows where money goes**<br>
+Reads a bank export (CSV or Excel) and adds it up by kind and month. It can't pay anything, and asks before a cloud model sees the totals.
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+**📅 Spots things to do**<br>
+Ask it to check a ticket, a recipe or your screen. It offers a calendar file or a grocery list, and adds nothing until you agree.
+
+</td>
+<td width="50%" valign="top">
+
+**🌙 Knows when to be quiet**<br>
+Set quiet hours in Settings. Headlines wait and come together, and less often if you ignore them.
+
+</td>
+</tr>
 </table>
 
 ## How it works

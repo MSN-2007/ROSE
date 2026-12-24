@@ -18,6 +18,7 @@ import actions.task_scheduler
 import actions.trace_logger
 import core.agent_skills
 import core.learning
+import core.meeting
 import core.llm_client
 import core.model_telemetry
 import core.tts
@@ -58,6 +59,8 @@ def isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         (connectors.obsidian_connector, "OBSIDIAN_APP_CONFIG", tmp_path / "obsidian.json"),
         (actions.local_rag, "_embed", lambda texts: None),
         (core.wake_word, "WAKE_DIR", tmp_path / "wake"),
+        (core.meeting, "FOLDER", tmp_path / "meetings"),
+        (core.meeting, "_recorder", core.meeting.Recorder()),
         (core.tts, "VOICE_SAMPLE", tmp_path / "voice" / "sample.wav"),
     ):
         assert hasattr(module, name), f"{module.__name__}.{name} moved; tests would touch real data"
