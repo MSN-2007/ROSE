@@ -45,6 +45,8 @@ class StartupManager:
                     return False
                 finally:
                     winreg.CloseKey(key)
+            except FileNotFoundError:
+                return False   # a new Windows account has no such key yet
             except Exception as e:
                 logger.error(f"Error checking Windows startup reg: {e}")
                 return False
@@ -66,7 +68,7 @@ class StartupManager:
         if _OS == "Windows":
             try:
                 import winreg
-                key = winreg.OpenKey(
+                key = winreg.CreateKeyEx(
                     winreg.HKEY_CURRENT_USER,
                     r"Software\Microsoft\Windows\CurrentVersion\Run",
                     0,

@@ -65,7 +65,7 @@ class TraceLogger:
     def get_runs(self, limit: int = 40, problems_only: bool = False) -> list[dict[str, Any]]:
         where = ("WHERE status='failed' OR EXISTS (SELECT 1 FROM steps WHERE run_id=runs.id AND status='error')"
                  if problems_only else "")
-        runs = [dict(r) for r in get_db().all(f"SELECT * FROM runs {where} ORDER BY started DESC LIMIT ?", (limit,))]
+        runs = [dict(r) for r in get_db().all(f"SELECT * FROM runs {where} ORDER BY started DESC, rowid DESC LIMIT ?", (limit,))]
         steps: dict[str, list[dict[str, Any]]] = {r["id"]: [] for r in runs}
         marks = ",".join("?" * len(runs))
         for row in get_db().all(f"SELECT * FROM steps WHERE run_id IN ({marks}) ORDER BY id", list(steps)):

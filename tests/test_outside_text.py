@@ -171,5 +171,6 @@ def test_a_real_app_opens_and_a_missing_one_says_so():
 def test_starting_with_windows_can_be_turned_on_and_off():
     from actions.startup_manager import StartupManager
     startup = StartupManager()
-    assert startup.enable_autostart()["ok"] and startup.is_autostart_enabled()
+    assert startup.enable_autostart() == {"ok": True, "message": "ROSE registered to startup on Windows boot."}
+    assert startup.is_autostart_enabled()
     assert startup.disable_autostart()["ok"] and not startup.is_autostart_enabled()

@@ -122,3 +122,13 @@ def test_app_log_masks_secrets(tmp_path, monkeypatch):
     monkeypatch.setattr(logs, "LOG_FILE", tmp_path / "rose.log")
     logs.LOG_FILE.write_text("2026-01-01 00:00:00,000 INFO a: x\n2026-01-01 00:00:00,000 ERROR a: y\n")
     assert len(logs.recent_lines()) == 2 and logs.recent_lines(problems_only=True)[0].endswith("y")
+
+
+def test_chats_saved_in_the_same_instant_stay_in_order(monkeypatch):
+    import memory.conversations as c
+    monkeypatch.setattr(c.time, "time", lambda: 1_800_000_000.0)   # Windows' clock moves in steps
+    chats = Conversations()
+    for text in ("one", "two", "three"):
+        chats.start_new()
+        chats.add({"type": "log", "speaker": "user", "text": text})
+    assert [x["title"] for x in chats.search()] == ["three", "two", "one"]
