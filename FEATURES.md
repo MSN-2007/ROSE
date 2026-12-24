@@ -63,7 +63,7 @@ Agents: only build items under "Core roadmap." Items under "Proposed additions" 
 ## Phase 5 — Alpha/beta, hardening & Observability
 - [x] End-to-end command testing across all tool tiers (ref: tests/)
 - [x] Apps open without a shell, and quiet actions wait for approval after ROSE reads outside text (ref: core/outside_text.py)
-- [x] Tests run on Windows, macOS and Linux after every push (ref: .github/workflows/tests.yml)
+- [x] Tests run on Windows and macOS after every push (ref: .github/workflows/tests.yml)
 - [x] Security audit pass on Tier 2/3 code paths (ref: actions/security_broker.py)
 - [x] Latency optimization (streaming TTS, sentence-boundary chunking)
 - [x] Resource/thermal monitoring dashboard with telemetry alerts (ref: Mark-L)

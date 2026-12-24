@@ -79,12 +79,12 @@ def test_paths_that_are_off_limits(ws, dispatcher, path):
 
 
 def test_link_out_of_the_workspace_is_refused(ws, dispatcher):
-    (ws.parent / "outside.txt").write_text("private")
+    (ws.parent / "outside.txt").write_text("top-secret-482913")
     try:
         (ws / "link").symlink_to(ws.parent / "outside.txt")
     except OSError:
         pytest.skip("links need extra rights here")
-    assert "private" not in dispatcher.run("read_code", {"path": "link"})
+    assert "top-secret-482913" not in dispatcher.run("read_code", {"path": "link"})
 
 
 @pytest.mark.parametrize("folder", ["/", "~", "relative", "/does/not/exist"])
