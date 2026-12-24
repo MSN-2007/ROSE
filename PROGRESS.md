@@ -218,3 +218,18 @@
 - Platform layer isolated under `rose_platform/` to avoid shadowing Python's standard library `platform` module.
 **Next recommended task:** Porcupine / openWakeWord always-on background wake listener for hands-free local triggering.
 
+---
+
+## Session 5 — 2026-12-24 — Claude Code
+
+**Worked on:** Repair and rebuild of the runtime, dashboard and desktop setup; Phase 1 local pipeline; SKILL.md skills and learning; Home Assistant; purchase assistance; OCR; tests; readme.
+**Status change:** See FEATURES.md. Several items marked done were stubs (MCP, dev agent, weather, connectors, image canvas) and are now real or marked `[~]`.
+**Files touched:** `main.py`, `ui.py`, `core/`, `actions/`, `connectors/`, `dashboard/`, `memory/`, `skills/`, `tests/`, `docs/images/`, all project docs. `test_all.py` removed; `run_tests.py` now runs pytest.
+**Tests:** `python run_tests.py`, 89 passed. Browser run of chat, learning, approval, scheduling and phone pairing against a scripted model. Not tried: real Ollama model, microphone and speakers, Gemini, live web search, real accounts, Windows, macOS.
+**Decisions/assumptions made:**
+- All engines, the dashboard and the scheduler run tools only through `core/tool_dispatcher.py`; undeclared tools default to Tier 2.
+- The dashboard listens on localhost until Connect a phone is used; the old hardcoded token is gone.
+- Checkout opens product pages and never places an order.
+- Learning edits the prompt and skills, not model weights.
+**Open questions / blockers:** An old TLS private key is still in git history. It is no longer used. Pushing from the cloud session needs the Claude GitHub App on the repository.
+**Next recommended task:** Run on real hardware with a tool-capable Ollama model, then acoustic wake word.

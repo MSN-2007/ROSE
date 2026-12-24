@@ -5,18 +5,19 @@ Status legend: `[ ]` planned · `[~]` in progress · `[x]` done · `[!]` blocked
 Agents: only build items under "Core roadmap." Items under "Proposed additions" need to be promoted into the roadmap by the user before you implement them.
 
 ## Phase 1 — Core voice & wake word
-- [ ] Custom multi-phrase wake word (Porcupine, 10-15 sample training)
-- [ ] Local STT pipeline (faster-whisper)
-- [ ] Local TTS pipeline (Kokoro runtime + XTTS v2 voice clone)
-- [ ] Local LLM serving via Ollama, single-node
+- [~] Custom multi-phrase wake word (transcript matching works, see core/wake_word.py; acoustic Porcupine training not built)
+- [x] Local STT pipeline (faster-whisper) (not yet tried on real audio hardware)
+- [~] Local TTS pipeline (Kokoro done; XTTS v2 voice clone not built)
+- [x] Local LLM serving via Ollama, single-node
 - [x] Hybrid keyboard text and voice input (ref: Mark-L)
 - [x] Silent auto language detection & adaptation (ref: Mark-L)
 
 ## Phase 2 — System access, RAG, security
 - [x] Security broker with tiered permissions (see STANDARDS.md) — build before any Tier 2/3 tool
 - [x] File system + shell tool integration, gated by broker
-- [x] Local RAG pipeline (LanceDB) (ref: local_rag.py)
-- [ ] Local OCR (PaddleOCR + Surya)
+- [x] Local RAG pipeline (BM25 plus optional Ollama embeddings, no LanceDB) (ref: local_rag.py)
+- [~] Local OCR (Tesseract in actions/ocr.py; PaddleOCR + Surya not built)
+- [x] SKILL.md skills the model loads on demand, and learned preferences the user can read and delete (ref: core/agent_skills.py, core/learning.py)
 - [x] Skill capture & execution engine adopting `agentskills.io` standard (ref: OpenJarvis skills)
 - [x] Model Context Protocol (MCP) client integration for external tool servers (ref: OpenJarvis mcp)
 - [x] OS system control — volume, brightness, power, shortcuts (Tier 2/3 gated via security broker) (ref: Mark-L/Mark-XL)
@@ -30,7 +31,7 @@ Agents: only build items under "Core roadmap." Items under "Proposed additions" 
 ## Phase 3 — Mobile companion & networking
 - [x] WebSocket server on orchestrator (token auth, rate limiting, signed commands)
 - [x] Web dashboard — local config/control UI with dynamic content panel and QR-pairing handoff (ref: OpenJarvis frontend/, Mark-L remote dashboard + dynamic content panel)
-- [ ] Mobile client app (voice in/out, push notifications, approve/reject UI)
+- [~] Mobile client app (installable web app with voice in/out and approvals; no push notifications)
 - [ ] Tailscale remote access setup
 - [x] Live persona & identity customization via UI/config (ref: Mark-L)
 
@@ -38,22 +39,22 @@ Agents: only build items under "Core roadmap." Items under "Proposed additions" 
 - [ ] `exo` cluster setup across 4x M5 (wired 2.5GbE)
 - [x] Compute-aware job scheduler for cluster (queues heavy jobs for idle time) (ref: compute_scheduler.py)
 - [x] Task scheduler — cron/interval/once scheduled background execution (ref: OpenJarvis scheduler)
-- [x] Personal data source connectors — Gmail, GCalendar, GDrive, Slack, Notion, RSS, Obsidian (ref: OpenJarvis connectors)
+- [x] Personal data source connectors — Gmail, GCalendar, Slack, Notion, RSS, Obsidian, Home Assistant (GDrive not built) (ref: OpenJarvis connectors)
 - [x] Deep research agent — multi-hop query decomposition, source citation & verification (ref: OpenJarvis deep_research)
 - [x] Long-horizon background monitoring agent with memory compression (crypto/trading hard-blocked) (ref: OpenJarvis monitor_operative, Mark-L background monitoring)
 - [x] Proactive check-in engine — time/context-aware non-repetitive check-ins with cooldown (ref: Mark-L proactive 2.0)
 - [x] Proactive daily morning & evening briefings (calendar + news + tasks + session digest) (ref: OpenJarvis morning_digest, Mark-L morning briefing)
 - [x] Developer automation: Aider/OpenHands/OpenCode integration (git-native edits)
-- [x] Local Image generation engine (ComfyUI API + SD Forge + Pillow canvas)
+- [~] Local Image generation engine (needs a user-run Stable Diffusion server; the placeholder canvas was removed)
 - [x] Real-time web/news digestion into Obsidian vault (ref: obsidian_connector.py)
 - [x] Vision/screen mirroring & camera analysis (read-and-display only, see STANDARDS.md)
-- [ ] Purchase assistance flow — cart fill + checkout prep, confirmation required every time regardless of amount
-- [ ] Smart home integration (Home Assistant)
+- [x] Purchase assistance flow — cart fill + checkout prep, confirmation required every time regardless of amount
+- [x] Smart home integration (Home Assistant) (tested against mocks only)
 - [x] Presence-aware context (webcam face detection, opt-in, local-only)
 - [x] Specialized utility tools — weather, flight finder, game updates, media/YouTube playback (ref: Mark-L)
 
 ## Phase 5 — Alpha/beta, hardening & Observability
-- [x] End-to-end command testing across all tool tiers (ref: run_tests.py)
+- [x] End-to-end command testing across all tool tiers (ref: tests/)
 - [x] Security audit pass on Tier 2/3 code paths (ref: actions/security_broker.py)
 - [x] Latency optimization (streaming TTS, sentence-boundary chunking)
 - [x] Resource/thermal monitoring dashboard with telemetry alerts (ref: Mark-L)
