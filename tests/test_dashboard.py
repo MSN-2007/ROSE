@@ -199,3 +199,15 @@ def test_stop_reaches_the_engine(server, local):
     pressed = []
     server.set_interrupt_callback(lambda: pressed.append(1))
     assert local.post("/api/interrupt").json()["ok"] and pressed
+
+
+@pytest.mark.parametrize("system,file", [("Linux", ".config/autostart/rose.desktop"), ("Darwin", "Library/LaunchAgents/com.rose.assistant.plist")])
+def test_start_with_the_computer(local, tmp_path, monkeypatch, system, file):
+    from actions import startup_manager
+    monkeypatch.setattr(startup_manager, "_OS", system)
+    monkeypatch.setattr(startup_manager.Path, "home", lambda: tmp_path)
+    assert local.get("/api/settings").json()["autostart"] is False
+    assert local.post("/api/settings", json={"autostart": True}).json()["ok"]
+    assert "main.py" in (tmp_path / file).read_text() and local.get("/api/settings").json()["autostart"] is True
+    local.post("/api/settings", json={"autostart": False})
+    assert not (tmp_path / file).exists()

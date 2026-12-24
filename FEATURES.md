@@ -44,7 +44,7 @@ Agents: only build items under "Core roadmap." Items under "Proposed additions" 
 
 ## Phase 4 — Cluster, Agents & Data Connectors
 - [~] `exo` cluster: ROSE finds it, loads a model across the computers and uses it (tested against a stand-in; not yet tried on the 4x M5) (ref: core/cluster.py)
-- [x] Compute-aware job scheduler for cluster (queues heavy jobs for idle time) (ref: compute_scheduler.py)
+- [~] Written but not connected to anything yet: compute-aware job scheduler for cluster (queues heavy jobs for idle time) (ref: compute_scheduler.py)
 - [x] Task scheduler — cron/interval/once scheduled background execution (ref: OpenJarvis scheduler)
 - [x] Personal data source connectors — Gmail, GCalendar, Slack, Notion, RSS, Obsidian, Home Assistant (GDrive not built) (ref: OpenJarvis connectors)
 - [x] Deep research agent — multi-hop query decomposition, source citation & verification (ref: OpenJarvis deep_research)
@@ -57,11 +57,13 @@ Agents: only build items under "Core roadmap." Items under "Proposed additions" 
 - [x] Vision/screen mirroring & camera analysis (read-and-display only, see STANDARDS.md)
 - [x] Purchase assistance flow — cart fill + checkout prep, confirmation required every time regardless of amount
 - [x] Smart home integration (Home Assistant) (tested against mocks only)
-- [x] Presence-aware context (webcam face detection, opt-in, local-only)
+- [~] Written but not connected to anything yet: presence-aware context (webcam face detection, opt-in, local-only)
 - [x] Specialized utility tools — weather, flight finder, game updates, media/YouTube playback (ref: Mark-L)
 
 ## Phase 5 — Alpha/beta, hardening & Observability
 - [x] End-to-end command testing across all tool tiers (ref: tests/)
+- [x] Apps open without a shell, and quiet actions wait for approval after ROSE reads outside text (ref: core/outside_text.py)
+- [x] Tests run on Windows, macOS and Linux after every push (ref: .github/workflows/tests.yml)
 - [x] Security audit pass on Tier 2/3 code paths (ref: actions/security_broker.py)
 - [x] Latency optimization (streaming TTS, sentence-boundary chunking)
 - [x] Resource/thermal monitoring dashboard with telemetry alerts (ref: Mark-L)
@@ -70,7 +72,7 @@ Agents: only build items under "Core roadmap." Items under "Proposed additions" 
 - [x] Past conversations: search, reopen, delete, and carry on after a restart (ref: memory/conversations.py)
 - [x] Request history with steps, a problem filter and an app log on the Activity page (ref: dashboard, core/logs.py)
 - [x] Agent loop guards: stop button, repeated calls, unreadable arguments, skill tools (ref: core/local_orchestrator.py)
-- [x] OS startup registration (auto-start on boot) (ref: actions/startup_manager.py)
+- [x] OS startup registration: "Start with this computer" in Settings (tested against a stand-in home folder) (ref: actions/startup_manager.py)
 
 ## Proposed additions (not yet approved — confirm with user before building)
 - [ ] Session handoff between desktop and mobile

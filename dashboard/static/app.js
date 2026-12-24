@@ -727,7 +727,7 @@ const views = {
         field("Speech recognition", "stt_model", { options: [["tiny", "Tiny, fastest"], ["base", "Base"], ["small", "Small"], ["medium", "Medium"], ["large-v3", "Large, most accurate"]], value: s.stt_model }),
         toggle("Wait for a wake phrase", `Only respond after “${s.wake_phrase}”.`, s.wake_word_enabled, null, "wake_word_enabled"),
         h("h2", {}, "Behaviour"), toggle("Learn from me", "Remember corrections and suggest new skills.", s.learning_enabled, null, "learning_enabled"),
-        toggle("Morning briefing", "When ROSE starts.", s.morning_brief_enabled, null, "morning_brief_enabled"), toggle("Speak up now and then", "A short check-in after a long silence.", s.proactive_enabled, null, "proactive_enabled")),
+        toggle("Start with this computer", "ROSE opens when you sign in.", s.autostart, null, "autostart"), toggle("Morning briefing", "When ROSE starts.", s.morning_brief_enabled, null, "morning_brief_enabled"), toggle("Speak up now and then", "A short check-in after a long silence.", s.proactive_enabled, null, "proactive_enabled")),
       block("Appearance", h("div", { class: "form" }, h("div", {}, h("label", { htmlFor: "theme" }, "Theme"), h("select", { id: "theme", onchange: (e) => { localStorage.setItem("rose_theme", e.target.value); applyTheme(); } }, [["dark", "Dark"], ["light", "Light"], ["auto", "Match this device"]].map(([v, t]) => h("option", { value: v, selected: v === theme }, t)))))),
       wakeBlock(s), cloneBlock(s), phonesBlock(s, away), clusterBlock(group));
   } },

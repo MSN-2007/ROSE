@@ -759,7 +759,8 @@ class DashboardServer:
             from memory.config_manager import get_mode
             cfg = load_api_keys()
             out = {k: cfg.get(k, default) for k, (_, default) in _SETTINGS.items()}
-            return {**out, "mode": get_mode(), "gemini_key_set": bool(cfg.get("gemini_api_key")),
+            from actions.startup_manager import get_startup_manager
+            return {**out, "mode": get_mode(), "autostart": get_startup_manager().is_autostart_enabled(), "gemini_key_set": bool(cfg.get("gemini_api_key")),
                     "llm_key_set": bool(cfg.get("llm_api_key")),
                     "wake_phrase": (cfg.get("wake_phrases") or [f"Hey {cfg.get('assistant_name') or 'ROSE'}"])[0],
                     "voice_sample": VOICE_SAMPLE.exists(), "remote_on": self._remote is not None, "devices": len(self._devices)}
@@ -792,6 +793,13 @@ class DashboardServer:
                 from core.tts import VOICE_SAMPLE
                 if not VOICE_SAMPLE.exists():
                     raise HTTPException(400, "Record the voice to clone first, under Your own voice.")
+            if "autostart" in data:
+                from actions.startup_manager import get_startup_manager
+                startup, on = get_startup_manager(), bool(data["autostart"])
+                if on != startup.is_autostart_enabled():
+                    done = startup.enable_autostart() if on else startup.disable_autostart()
+                    if not done["ok"]:
+                        raise HTTPException(500, done["error"])
             update_config(patch)
             restart = {"mode", "tts_engine", "stt_model", "stt_language", "wake_word_enabled", "gemini_api_key", "assistant_name"} & patch.keys()
             return {"ok": True, "restart": bool(restart)}

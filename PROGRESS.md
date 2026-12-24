@@ -418,4 +418,17 @@
 - A word list instead of a model, so it costs no time.
 - "Haan" alone never approves an action.
 **Open questions / blockers:** Speech recognition for Hinglish needs a different model; one is chosen but not wired in.
-**Next recommended task:** Close the shell hole in app opening and the connector data path.
+**Next recommended task:** Finish spoken Hinglish.
+
+---
+
+## Session 15 — 2026-12-24 — 404Vardan
+
+**Worked on:** The foundation: security, automatic tests, start-up.
+**Status change:** Start with the computer: connected to Settings. Compute scheduler and presence: `[x] -> [~]`, because nothing calls them.
+**Files touched:** see the matching entry in `LOGS.md`
+**Tests:** `python run_tests.py`, on Windows, macOS and Linux
+**Decisions/assumptions made:**
+- The guard against hidden instructions lives in the dispatcher and doesn't depend on the model.
+**Open questions / blockers:** Five modules are written but unused.
+**Next recommended task:** Try ROSE with a real language model on a real computer.

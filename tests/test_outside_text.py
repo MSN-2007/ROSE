@@ -1,8 +1,12 @@
 """Instructions hidden in outside text can't send data out or stay behind without approval."""
 from __future__ import annotations
 
+import os
+import sys
+import time
 from typing import Any
 
+import psutil
 import pytest
 
 from core import app_resolver
@@ -139,3 +143,33 @@ def test_the_browser_opens_only_web_addresses(monkeypatch, url):
     monkeypatch.setattr(b._registry, "has", lambda name: False)
     monkeypatch.setattr(b.subprocess, "Popen", lambda *a, **k: pytest.fail("opened"))
     assert "Only web addresses" in b.browser_control({"action": "go_to", "url": url})
+
+
+# ── The real thing, on the automatic Windows and macOS runs ──────────────────
+
+on_ci = pytest.mark.skipif(not os.environ.get("CI") or sys.platform == "linux", reason="opens real apps, so only on a test machine")
+
+
+@on_ci
+def test_a_real_app_opens_and_a_missing_one_says_so():
+    name = "notepad" if sys.platform == "win32" else "calculator"
+    result = AppController.launch(name)
+    assert result["status"] in ("opened", "opened_unconfirmed"), result
+    wanted = {"notepad.exe"} if sys.platform == "win32" else {"calculator"}
+    deadline = time.monotonic() + 15
+    found: list[psutil.Process] = []
+    while not found and time.monotonic() < deadline:
+        found = [p for p in psutil.process_iter(["name"]) if (p.info["name"] or "").lower() in wanted]
+        time.sleep(0.5)
+    for p in found:
+        p.kill()
+    assert found
+    assert "isn't installed" in AppController.launch("no such app 482913")["message"]
+
+
+@pytest.mark.skipif(not os.environ.get("CI") or sys.platform != "win32", reason="changes the Windows registry, so only on a test machine")
+def test_starting_with_windows_can_be_turned_on_and_off():
+    from actions.startup_manager import StartupManager
+    startup = StartupManager()
+    assert startup.enable_autostart()["ok"] and startup.is_autostart_enabled()
+    assert startup.disable_autostart()["ok"] and not startup.is_autostart_enabled()
