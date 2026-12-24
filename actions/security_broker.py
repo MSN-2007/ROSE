@@ -347,12 +347,16 @@ class SecurityBroker:
         parameters: dict[str, Any],
         execute_fn: Callable[[], Any],
         dry_run: bool = False,
+        concern: str = "",
     ) -> dict[str, Any]:
         """
         Processes a tool execution request through the security broker.
+        `concern` is a reason to ask first even when the tool normally runs at once.
         Returns result dict with status: 'executed', 'pending_approval', 'dry_run' or 'error'.
         """
         tier = self.classify_tier(tool_name, parameters)
+        if concern:
+            tier = max(tier, 2)
         action_id = str(uuid.uuid4())[:8]
 
         if dry_run:
@@ -394,6 +398,8 @@ class SecurityBroker:
             preview = self.generate_preview(tool_name, parameters, description)
         except (ValueError, OSError) as e:
             return {"status": "error", "error": str(e)}
+        if concern:
+            preview = {**preview, "concern": concern}
         spoken_summary = preview.get("spoken_summary") or f"I have prepared {description}. Please review and approve."
 
         # Tier 2 & 3 require explicit confirmation

@@ -10,6 +10,7 @@ Ensures that:
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import platform
@@ -173,7 +174,7 @@ _APP_REGISTRY: dict[str, dict[str, Any]] = {
         },
         "launch": {
             "Windows": "ms-settings:",
-            "Darwin": "open /System/Applications/System\\ Settings.app",
+            "Darwin": "System Settings",
             "Linux": "gnome-control-center",
         },
         "window_titles": ["Settings", "Windows Settings", "System Settings"],
@@ -185,27 +186,27 @@ _APP_REGISTRY: dict[str, dict[str, Any]] = {
     "brave": {
         "canonical": "Brave",
         "executables": {"Windows": ["brave.exe"], "Darwin": ["Brave Browser"], "Linux": ["brave", "brave-browser"]},
-        "launch": {"Windows": "brave", "Darwin": "open -a 'Brave Browser'", "Linux": "brave-browser"},
+        "launch": {"Windows": "brave", "Darwin": "Brave Browser", "Linux": "brave-browser"},
         "window_titles": ["Brave"],
     },
     "brave browser": {"alias_of": "brave"},
     "chrome": {
         "canonical": "Google Chrome",
         "executables": {"Windows": ["chrome.exe"], "Darwin": ["Google Chrome"], "Linux": ["google-chrome", "chrome"]},
-        "launch": {"Windows": "chrome", "Darwin": "open -a 'Google Chrome'", "Linux": "google-chrome"},
+        "launch": {"Windows": "chrome", "Darwin": "Google Chrome", "Linux": "google-chrome"},
         "window_titles": ["Google Chrome", "Chrome"],
     },
     "google chrome": {"alias_of": "chrome"},
     "edge": {
         "canonical": "Microsoft Edge",
         "executables": {"Windows": ["msedge.exe"], "Darwin": ["Microsoft Edge"], "Linux": ["microsoft-edge", "msedge"]},
-        "launch": {"Windows": "msedge", "Darwin": "open -a 'Microsoft Edge'", "Linux": "microsoft-edge"},
+        "launch": {"Windows": "msedge", "Darwin": "Microsoft Edge", "Linux": "microsoft-edge"},
         "window_titles": ["Edge", "Microsoft Edge"],
     },
     "firefox": {
         "canonical": "Firefox",
         "executables": {"Windows": ["firefox.exe"], "Darwin": ["Firefox"], "Linux": ["firefox"]},
-        "launch": {"Windows": "firefox", "Darwin": "open -a Firefox", "Linux": "firefox"},
+        "launch": {"Windows": "firefox", "Darwin": "Firefox", "Linux": "firefox"},
         "window_titles": ["Firefox", "Mozilla Firefox"],
     },
 
@@ -213,20 +214,20 @@ _APP_REGISTRY: dict[str, dict[str, Any]] = {
     "calculator": {
         "canonical": "Calculator",
         "executables": {"Windows": ["CalculatorApp.exe", "Calculator.exe", "calc.exe"], "Darwin": ["Calculator"], "Linux": ["gnome-calculator", "kcalc"]},
-        "launch": {"Windows": "calc.exe", "Darwin": "open -a Calculator", "Linux": "gnome-calculator"},
+        "launch": {"Windows": "calc.exe", "Darwin": "Calculator", "Linux": "gnome-calculator"},
         "window_titles": ["Calculator", "Hesap Makinesi"],
     },
     "calc": {"alias_of": "calculator"},
     "notepad": {
         "canonical": "Notepad",
         "executables": {"Windows": ["notepad.exe", "Notepad.exe"], "Darwin": ["TextEdit"], "Linux": ["gedit", "kate", "nano"]},
-        "launch": {"Windows": "notepad.exe", "Darwin": "open -a TextEdit", "Linux": "gedit"},
+        "launch": {"Windows": "notepad.exe", "Darwin": "TextEdit", "Linux": "gedit"},
         "window_titles": ["Notepad", "TextEdit"],
     },
     "vscode": {
         "canonical": "Visual Studio Code",
         "executables": {"Windows": ["Code.exe", "code.exe"], "Darwin": ["Visual Studio Code", "Code"], "Linux": ["code"]},
-        "launch": {"Windows": "code", "Darwin": "code", "Linux": "code"},
+        "launch": {"Windows": "code", "Darwin": "Visual Studio Code", "Linux": "code"},
         "window_titles": ["Visual Studio Code", "Code"],
     },
     "visual studio code": {"alias_of": "vscode"},
@@ -234,31 +235,31 @@ _APP_REGISTRY: dict[str, dict[str, Any]] = {
     "discord": {
         "canonical": "Discord",
         "executables": {"Windows": ["Discord.exe", "discord.exe"], "Darwin": ["Discord"], "Linux": ["discord"]},
-        "launch": {"Windows": "discord", "Darwin": "open -a Discord", "Linux": "discord"},
+        "launch": {"Windows": "discord", "Darwin": "Discord", "Linux": "discord"},
         "window_titles": ["Discord"],
     },
     "spotify": {
         "canonical": "Spotify",
         "executables": {"Windows": ["Spotify.exe", "spotify.exe"], "Darwin": ["Spotify"], "Linux": ["spotify"]},
-        "launch": {"Windows": "spotify", "Darwin": "open -a Spotify", "Linux": "spotify"},
+        "launch": {"Windows": "spotify", "Darwin": "Spotify", "Linux": "spotify"},
         "window_titles": ["Spotify"],
     },
     "task manager": {
         "canonical": "Task Manager",
         "executables": {"Windows": ["Taskmgr.exe", "taskmgr.exe"], "Darwin": ["Activity Monitor"], "Linux": ["gnome-system-monitor"]},
-        "launch": {"Windows": "taskmgr.exe", "Darwin": "open -a 'Activity Monitor'", "Linux": "gnome-system-monitor"},
+        "launch": {"Windows": "taskmgr.exe", "Darwin": "Activity Monitor", "Linux": "gnome-system-monitor"},
         "window_titles": ["Task Manager", "Görev Yöneticisi"],
     },
     "terminal": {
         "canonical": "Terminal",
         "executables": {"Windows": ["WindowsTerminal.exe", "wt.exe", "cmd.exe", "powershell.exe"], "Darwin": ["Terminal"], "Linux": ["x-terminal-emulator", "gnome-terminal", "konsole"]},
-        "launch": {"Windows": "wt", "Darwin": "open -a Terminal", "Linux": "x-terminal-emulator"},
+        "launch": {"Windows": "wt", "Darwin": "Terminal", "Linux": "x-terminal-emulator"},
         "window_titles": ["Terminal", "PowerShell", "Command Prompt"],
     },
     "file explorer": {
         "canonical": "File Explorer",
         "executables": {"Windows": ["explorer.exe"], "Darwin": ["Finder"], "Linux": ["nautilus", "dolphin", "thunar"]},
-        "launch": {"Windows": "explorer.exe", "Darwin": "open .", "Linux": "nautilus"},
+        "launch": {"Windows": "explorer.exe", "Darwin": "Finder", "Linux": "nautilus"},
         "window_titles": ["File Explorer", "Explorer"],
     },
     "explorer": {"alias_of": "file explorer"},
@@ -337,6 +338,42 @@ class AppResolver:
         )
 
 
+# Letters, digits and a few signs. No slashes, quotes, & | < > % ^ : or leading dash, so a name is never a path or a command.
+_APP_NAME = re.compile(r"\w[\w .+()'-]{0,59}")
+_POWER = {"shutdown", "poweroff", "reboot", "halt", "logoff", "suspend", "hibernate", "telinit"}
+
+
+def _start(command: str, executables: list[str]) -> None:
+    """Start an app without a shell. Raises when it isn't installed."""
+    if _SYSTEM == "Windows":
+        try:
+            os.startfile(command)
+        except FileNotFoundError:
+            app_id = _store_app(command)   # apps from the Microsoft Store have no program file to find
+            if not app_id:
+                raise FileNotFoundError("it isn't installed") from None
+            subprocess.Popen(["explorer.exe", f"shell:AppsFolder\\{app_id}"])
+    elif _SYSTEM == "Darwin":
+        if subprocess.run(["open", "-a", command], capture_output=True, timeout=15).returncode:
+            raise FileNotFoundError("it isn't installed")
+    else:
+        names = [command, *executables]
+        found = next((p for n in names for v in (n, n.lower(), n.lower().replace(" ", "-")) if (p := shutil.which(v))), None)
+        if not found:
+            raise FileNotFoundError("it isn't installed")
+        subprocess.Popen([found], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def _store_app(name: str) -> str:
+    """The Windows id of an app in the Start menu, or ''."""
+    out = subprocess.run(["powershell", "-NoProfile", "-Command", "Get-StartApps | ConvertTo-Json -Compress"],
+                         capture_output=True, text=True, timeout=15, **_WIN_HIDE).stdout
+    apps = json.loads(out or "[]")
+    apps = {str(a["Name"]).lower(): str(a["AppID"]) for a in (apps if isinstance(apps, list) else [apps])}
+    want = name.lower().removesuffix(".exe")
+    return apps.get(want) or next((i for n, i in apps.items() if n.startswith(want)), "")
+
+
 # ── 4. Robust Application Controller (Launch, Close, Verify) ──────────────────
 
 class AppController:
@@ -346,6 +383,11 @@ class AppController:
     def launch(cls, target_name: str) -> dict[str, Any]:
         """Launches an application and verifies it started."""
         ctx = get_execution_context()
+        name = target_name.strip()
+        if not _APP_NAME.fullmatch(name):
+            return {"ok": False, "status": "blocked", "message": f"'{name[:60]}' isn't an app name. I can't open paths or commands this way."}
+        if name.lower().removesuffix(".exe") in _POWER:
+            return {"ok": False, "status": "blocked", "message": "Ask me to shut down, restart or sign out instead."}
         resolved = AppResolver.resolve(target_name)
 
         if resolved.is_rose:
@@ -355,19 +397,7 @@ class AppController:
         cmd = resolved.launch_command
 
         try:
-            if _SYSTEM == "Windows":
-                if ":" in cmd:
-                    subprocess.Popen(f"start {cmd}", shell=True, **_WIN_HIDE)
-                else:
-                    if shutil.which(cmd) or shutil.which(cmd.split(".")[0]):
-                        subprocess.Popen(cmd, shell=True, **_WIN_HIDE)
-                    else:
-                        subprocess.Popen(f"start {cmd}", shell=True, **_WIN_HIDE)
-            elif _SYSTEM == "Darwin":
-                subprocess.Popen(["open", "-a", cmd])
-            else:
-                subprocess.Popen([cmd], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
+            _start(cmd, resolved.executables)
             time.sleep(1.5)
 
             # Verification: Check running processes

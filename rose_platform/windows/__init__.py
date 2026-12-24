@@ -4,6 +4,7 @@ Assembles all Windows subsystem modules into one PlatformBase implementation.
 """
 from __future__ import annotations
 
+import os
 import subprocess
 from typing import Optional
 
@@ -40,11 +41,7 @@ class WindowsPlatform(PlatformBase):
     # ── Applications ──────────────────────────────────────────────────────────
     def open_application(self, app_name: str) -> str:
         try:
-            subprocess.Popen(
-                ["start", "", app_name],
-                shell=True,
-                creationflags=subprocess.CREATE_NO_WINDOW,
-            )
+            os.startfile(app_name)   # no shell, so the name can never carry a command
             return f"Opening {app_name}."
         except Exception as e:
             return f"Could not open '{app_name}': {e}"

@@ -7,9 +7,8 @@ Enables auto-starting Project ROSE on computer boot across Windows, macOS, and L
 from __future__ import annotations
 
 import logging
-import os
 import platform
-import subprocess
+import plistlib
 import sys
 from pathlib import Path
 from typing import Any
@@ -46,6 +45,8 @@ class StartupManager:
                     return False
                 finally:
                     winreg.CloseKey(key)
+            except FileNotFoundError:
+                return False   # a new Windows account has no such key yet
             except Exception as e:
                 logger.error(f"Error checking Windows startup reg: {e}")
                 return False
@@ -67,7 +68,7 @@ class StartupManager:
         if _OS == "Windows":
             try:
                 import winreg
-                key = winreg.OpenKey(
+                key = winreg.CreateKeyEx(
                     winreg.HKEY_CURRENT_USER,
                     r"Software\Microsoft\Windows\CurrentVersion\Run",
                     0,
@@ -83,22 +84,9 @@ class StartupManager:
             plist_dir = Path.home() / "Library" / "LaunchAgents"
             plist_dir.mkdir(parents=True, exist_ok=True)
             plist_path = plist_dir / "com.rose.assistant.plist"
-            plist_content = f"""<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>Label</key>
-    <string>com.rose.assistant</string>
-    <key>ProgramArguments</key>
-    <array>
-        <string>{self.py_executable}</string>
-        <string>{self.main_script}</string>
-    </array>
-    <key>RunAtLoad</key>
-    <true/>
-</dict>
-</plist>"""
-            plist_path.write_text(plist_content, encoding="utf-8")
+            plist_path.write_bytes(plistlib.dumps({
+                "Label": "com.rose.assistant", "RunAtLoad": True, "WorkingDirectory": str(BASE_DIR),
+                "ProgramArguments": [self.py_executable, str(self.main_script)]}))
             return {"ok": True, "message": "ROSE LaunchAgent registered for macOS boot."}
 
         elif _OS == "Linux":
@@ -107,7 +95,8 @@ class StartupManager:
             desktop_path = desktop_dir / "rose.desktop"
             desktop_content = f"""[Desktop Entry]
 Type=Application
-Exec={cmd}
+Exec={cmd.replace("%", "%%")}
+Path={BASE_DIR}
 Hidden=false
 NoDisplay=false
 X-GNOME-Autostart-enabled=true

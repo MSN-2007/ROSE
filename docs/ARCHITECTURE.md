@@ -157,6 +157,10 @@ Masking finds common patterns and can miss a secret. The files are not encrypted
 
 ## Voice, phones and other computers
 
+**Text from outside** (`core/outside_text.py`). An email or a web page can hide instructions, and a model may follow them. ROSE marks such text for the model, and the dispatcher doesn't rely on the model noticing. After ROSE has read outside text, two kinds of action that normally run at once wait for approval: opening an address the user didn't mention, unless that exact address was in what ROSE read, and saving a memory, lesson, schedule or watched topic in words the user didn't use. A new chat starts clean. This lowers the risk but doesn't remove it: a web search still sends its query to the search engine, and lights and other safe devices still respond at once.
+
+**Opening apps** (`core/app_resolver.py`). App names are limited to letters, digits and a few signs, and start without a shell, so a name can't carry a command or a path.
+
 **Hindi and Hinglish** (`core/hinglish.py`). A word list maps every spelling, in either script, to one usual spelling, to Devanagari for the voice, and to the English words that tool matching already knows. Instant commands, tool choice, skills, spoken approvals and the reply language all use it. Approving an action still needs a clear phrase such as "approve karo"; "haan" alone does nothing.
 
 **The wake phrase** (`core/wake_word.py`). Every 80 ms of microphone sound becomes a list of 96 numbers, using two small speech models that download once. A small network looks at the last two seconds of them. If it hears the phrase, the sentence goes to speech recognition. If not, the sound is dropped. For "Hey Rose", the transcript has to look like the phrase too. Teaching a phrase trains the same kind of network on your recordings against bundled ordinary speech, and keeps only the network.

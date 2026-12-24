@@ -15,6 +15,7 @@ from typing import Any, Callable
 
 from actions.security_broker import SecurityBroker, get_security_broker
 from actions.trace_logger import current_run
+from core.outside_text import READS_CODE, READS_OUTSIDE, OutsideText
 
 # tool -> (module, function). Called as fn(parameters=..., player=ui[, speak=...]).
 _ACTIONS: dict[str, tuple[str, str]] = {
@@ -62,6 +63,7 @@ class ToolDispatcher:
         self._overrides = overrides or {}
         self._broker = broker or get_security_broker()
         self._local = threading.local()
+        self.outside = OutsideText()
 
     @property
     def last_status(self) -> str:
@@ -73,8 +75,10 @@ class ToolDispatcher:
         """Broker id of the last run() on this thread, to match it with a later approval."""
         return getattr(self._local, "action_id", "")
 
-    def run(self, name: str, args: dict[str, Any] | None = None) -> str:
-        """Run a tool or queue it for approval. Never raises. Blocking: call from a worker thread."""
+    def run(self, name: str, args: dict[str, Any] | None = None, by_user: bool = False) -> str:
+        """Run a tool or queue it for approval. Never raises. Blocking: call from a worker thread.
+
+        `by_user` is for buttons the user pressed, where no model chose the call."""
         args = dict(args) if isinstance(args, dict) else {}
         args.pop("confirmed", None)   # only the user can confirm, through the broker
         dry_run = str(args.pop("dry_run", "")).lower() in ("true", "1", "yes")
@@ -87,17 +91,19 @@ class ToolDispatcher:
         if name == "smart_home":
             self._resolve_device(args)
         description = self._describe(name, args)
-        approved = self._broker.classify_tier(name, args) >= 2
+        concern = "" if by_user else self.outside.concern(name, args)
+        approved = bool(concern) or self._broker.classify_tier(name, args) >= 2
         run_id = current_run.get()   # an approved step may run later, on another thread
         res = self._broker.request_execution(
             tool_name=name, description=description, parameters=args,
-            execute_fn=lambda: self._execute(name, args, approved, run_id), dry_run=dry_run)
+            execute_fn=lambda: self._execute(name, args, approved, run_id), dry_run=dry_run, concern=concern)
 
         status = res.get("status")
         self._local.action_id = res.get("action_id", "")
         if status == "executed":
             self._local.status = "ok"
-            return str(res.get("result") or "Done.")
+            result = str(res.get("result") or "Done.")
+            return result if by_user else self.outside.mark(name, result)
         if status == "pending_approval":
             self._local.status = "pending"
             return (f"NOT DONE YET. This needs the user's approval: {description}. Tell them it is waiting in "
@@ -168,6 +174,8 @@ class ToolDispatcher:
             else:
                 result = getattr(self, f"_t_{name}")(args)
             result = str(result or "Done.")
+            if name in READS_OUTSIDE or name in READS_CODE:
+                self.outside.add(result)
             return result
         except Exception as e:
             status, result = "error", str(e)

@@ -268,6 +268,8 @@ class LocalOrchestrator:
     def _turn(self, text: str, source: str, speak: bool, steps: list[dict[str, Any]]) -> str:
         """Blocking part of a turn; runs in a worker thread."""
         self._speaker.hindi = is_hindi(text) if source == "user" else self._speaker.hindi
+        # Monitor alerts carry text from the web. Requests and schedules are the user's own words.
+        (self._dispatcher.outside.add if source == "system" else self._dispatcher.outside.heard)(text)
         if source == "user" and (intent := match_fast_intent(text)):
             return self._instant(text, intent, speak, steps)
 
@@ -426,6 +428,7 @@ class LocalOrchestrator:
 
     def note(self, text: str) -> None:
         """Tell the model about something that happened outside a turn, such as an approved action."""
+        self._dispatcher.outside.add(text)
         self._remember({"role": "user", "content": f"[System note, not from the user] {text}"},
                        {"role": "assistant", "content": "Noted."})
 
@@ -433,6 +436,7 @@ class LocalOrchestrator:
         self._waiting.clear()
         self._resume = ""
         self._history.clear()
+        self._dispatcher.outside.clear()
         self._last_reply = ""
 
     def announce(self, text: str) -> None:

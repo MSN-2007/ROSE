@@ -54,7 +54,7 @@ def _clean(value: Any) -> Any:
 
 def _snapshot(conversation: dict[str, Any]) -> dict[str, Any]:
     db, cid = get_db(), conversation["id"]
-    runs = [dict(r) for r in db.all("SELECT * FROM runs WHERE conversation_id=? ORDER BY started", (cid,))]
+    runs = [dict(r) for r in db.all("SELECT * FROM runs WHERE conversation_id=? ORDER BY started, rowid", (cid,))]
     for run in runs:
         run["steps"] = [{**dict(s), "parameters": json.loads(s["parameters"])}
                         for s in db.all("SELECT * FROM steps WHERE run_id=? ORDER BY id", (run["id"],))]

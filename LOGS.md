@@ -197,3 +197,11 @@ Copy and append this template under **Agent Activity Log** (newest entries at th
   - `openwakeword` is kept optional (lazy-imported) per `AGENTS.md` dependency sandboxing — not added to `requirements.txt` yet.
   - `send_connector_message` requires `confirmed='yes'` injected solely by `ToolDispatcher` after Tier 2 broker approval so connectors never double-gate while standalone `send_message()` keeps its own Tier 2 gate.
 - **Handoff / Next Step:** Commit & push Sessions 12–13 when requested; merged cleanly with `404Vardan`'s acoustic wake phrase, `memory/archive.py`, and Hindi/Hinglish support (keeping `memory/archive.py` as sole conversation deleter and keeping `404Vardan`'s full `core/wake_word.py`).
+
+### [2026-12-24 15:30] — 404Vardan — Foundation: two security holes, automatic tests, auto-start
+- **Branch / Commit:** `main`
+- **Scope:** Apps open without a shell. Quiet actions wait for approval after ROSE reads outside text. The browser opens web addresses only. Tests run on Windows, macOS and Linux. "Start with this computer" is in Settings.
+- **Files Touched:** `core/outside_text.py`, `core/tool_dispatcher.py`, `core/app_resolver.py`, `actions/open_app.py`, `actions/browser_control.py`, `actions/desktop.py`, `actions/youtube_video.py`, `actions/startup_manager.py`, `actions/security_broker.py`, `core/local_orchestrator.py`, `main.py`, `dashboard/`, `rose_platform/windows/__init__.py`, `.github/workflows/tests.yml`, `tests/`
+- **Verification:** `python run_tests.py`, and the same suite on GitHub's Windows, macOS and Linux machines.
+- **Decisions / Gotchas:** Also fixed: apps known by name never opened on macOS, and YouTube links were cut at "&" on Windows. Buttons the user presses pass `by_user=True` and skip the outside-text check, not the tiers.
+- **Handoff / Next Step:** `core/capability_router.py`, `core/installer.py`, `core/rose_personality.py`, `actions/presence_detector.py` and `actions/compute_scheduler.py` are not used by the app. Connect or remove them.
