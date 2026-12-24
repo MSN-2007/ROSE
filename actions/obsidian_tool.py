@@ -75,4 +75,11 @@ def obsidian_action(
             lines.append(f"• **{n['title']}** ({n['path']}) — modified {n['modified']}")
         return "\n".join(lines)
 
-    return f"Unknown Obsidian action: '{action}'. Available: search, read, write, daily, list."
+    elif act in ("setup", "status"):
+        info = obs.auto_setup_vault(vault_path=query or None)
+        return (
+            f"📓 Obsidian vault ready at `{info['vault_path']}` "
+            f"({info['note_count']} note(s), newly_created={info['created_new']})."
+        )
+
+    return f"Unknown Obsidian action: '{action}'. Available: search, read, write, daily, list, setup."

@@ -19,24 +19,62 @@ from typing import Any
 BASE_DIR = Path(__file__).resolve().parent.parent
 CONFIG_FILE = BASE_DIR / "config" / "api_keys.json"
 
+
+def _default_obsidian_app_config() -> Path:
+    if os.name == "nt":
+        appdata = os.environ.get("APPDATA")
+        return Path(appdata) / "obsidian" / "obsidian.json" if appdata else Path.home() / "AppData" / "Roaming" / "obsidian" / "obsidian.json"
+    if os.uname().sysname == "Darwin":  # type: ignore[attr-defined]
+        return Path.home() / "Library" / "Application Support" / "obsidian" / "obsidian.json"
+    return Path.home() / ".config" / "obsidian" / "obsidian.json"
+
+
+OBSIDIAN_APP_CONFIG = _default_obsidian_app_config()
+
 _TEXT_EXTENSIONS = {".md", ".markdown", ".txt"}
 _SKIP_DIRS = {".obsidian", ".git", ".trash", "__pycache__", "node_modules", ".venv"}
 
 
+def discover_desktop_vaults() -> list[Path]:
+    """Read Obsidian Desktop's obsidian.json to auto-detect existing user vaults (open vault first)."""
+    if not OBSIDIAN_APP_CONFIG.exists():
+        return []
+    try:
+        data = json.loads(OBSIDIAN_APP_CONFIG.read_text(encoding="utf-8"))
+        vaults_map = data.get("vaults", {})
+        if not isinstance(vaults_map, dict):
+            return []
+        entries = list(vaults_map.values())
+        entries.sort(key=lambda v: (bool(v.get("open", False)), int(v.get("ts", 0))), reverse=True)
+        found: list[Path] = []
+        for v in entries:
+            raw = v.get("path")
+            if raw:
+                p = Path(raw)
+                if p.exists() and p.is_dir():
+                    found.append(p)
+        return found
+    except Exception:
+        return []
+
+
 def _get_configured_vault_path() -> Path:
-    """Detect or load configured Obsidian vault path."""
+    """Detect or load configured Obsidian vault path (config -> Obsidian Desktop -> standard dirs -> local)."""
     if CONFIG_FILE.exists():
         try:
             cfg = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
             conn_cfg = cfg.get("connectors", {}).get("obsidian", {})
             if conn_cfg.get("vault_path"):
                 p = Path(conn_cfg["vault_path"])
-                if p.exists():
+                if p.exists() and p.is_dir():
                     return p
         except Exception:
             pass
 
-    # Default to local vault in BASE_DIR, or user-configured path
+    desktop_vaults = discover_desktop_vaults()
+    if desktop_vaults:
+        return desktop_vaults[0]
+
     candidates = [
         BASE_DIR / "obsidian_vault",
         Path.home() / "Documents" / "Obsidian Vault",
@@ -46,7 +84,6 @@ def _get_configured_vault_path() -> Path:
         if c.exists() and c.is_dir():
             return c
 
-    # Fallback to local folder in BASE_DIR
     fallback = BASE_DIR / "obsidian_vault"
     fallback.mkdir(parents=True, exist_ok=True)
     return fallback
@@ -101,18 +138,61 @@ class ObsidianConnector:
         p = Path(path)
         if p.exists() and p.is_dir():
             self.vault_path = p
-            # Persist to config
-            if CONFIG_FILE.exists():
-                try:
-                    cfg = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
-                    if "connectors" not in cfg:
-                        cfg["connectors"] = {}
-                    cfg["connectors"]["obsidian"] = {"vault_path": str(p), "enabled": True}
-                    CONFIG_FILE.write_text(json.dumps(cfg, indent=4), encoding="utf-8")
-                except Exception:
-                    pass
+            self._persist_vault_config(p)
             return True
         return False
+
+    def _persist_vault_config(self, path: Path) -> None:
+        try:
+            from memory.config_manager import write_json_atomic
+            cfg = json.loads(CONFIG_FILE.read_text(encoding="utf-8")) if CONFIG_FILE.exists() else {}
+            if not isinstance(cfg, dict):
+                cfg = {}
+            cfg.setdefault("connectors", {})
+            cfg["connectors"]["obsidian"] = {"vault_path": str(path), "enabled": True}
+            CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
+            write_json_atomic(CONFIG_FILE, cfg, private=True)
+        except Exception:
+            pass
+
+    def auto_setup_vault(self, vault_path: Path | str | None = None, persist: bool = True) -> dict[str, Any]:
+        """
+        Automatically detect an existing Obsidian vault or initialize a ready-to-use local vault,
+        create starter folders/note if empty, and persist configuration so search works immediately.
+        """
+        target = Path(vault_path) if vault_path else _get_configured_vault_path()
+        created_new = not target.exists()
+        target.mkdir(parents=True, exist_ok=True)
+        self.vault_path = target
+
+        (target / ".obsidian").mkdir(exist_ok=True)
+        for sub in ("Daily Notes", "Projects", "Research"):
+            (target / sub).mkdir(exist_ok=True)
+
+        existing_notes = self.list_notes(max_results=1)
+        if not existing_notes:
+            welcome = target / "Welcome.md"
+            welcome.write_text(
+                "---\n"
+                "title: \"ROSE Obsidian Vault\"\n"
+                "tags: [\"rose\", \"index\", \"welcome\"]\n"
+                "---\n\n"
+                "# Welcome to Your ROSE Obsidian Vault\n\n"
+                "This vault was auto-configured by **Project ROSE**.\n"
+                "- Open this folder in Obsidian Desktop via **Open folder as vault**.\n"
+                "- Ask ROSE to search, read, write notes, or append to `Daily Notes/`.\n",
+                encoding="utf-8",
+            )
+
+        if persist:
+            self._persist_vault_config(target)
+
+        return {
+            "ok": True,
+            "vault_path": str(target),
+            "created_new": created_new,
+            "note_count": len(self.list_notes(max_results=500)),
+        }
 
     def list_notes(self, max_results: int = 50) -> list[dict[str, Any]]:
         """List all markdown notes in vault with timestamps."""
@@ -138,8 +218,14 @@ class ObsidianConnector:
         return notes[:max_results]
 
     def search_notes(self, query: str, max_results: int = 5) -> list[dict[str, Any]]:
-        """Search notes by content and title keywords."""
-        q_lower = query.lower()
+        """Search notes by exact phrase and multi-keyword relevance across title, tags, and body."""
+        q_clean = (query or "").strip()
+        if not q_clean:
+            return []
+        q_lower = q_clean.lower()
+        tokens = [t for t in re.findall(r"[a-z0-9_+-]+", q_lower) if len(t) >= 2]
+        if not tokens:
+            tokens = [q_lower]
         results = []
 
         for root, dirs, files in os.walk(self.vault_path):
@@ -150,33 +236,64 @@ class ObsidianConnector:
                     try:
                         text = fp.read_text(encoding="utf-8", errors="ignore")
                         meta, body = _parse_frontmatter(text)
+                        title_low = fp.stem.lower()
+                        body_low = body.lower()
+                        tags_raw = meta.get("tags", [])
+                        if isinstance(tags_raw, str):
+                            tags_raw = [tags_raw]
+                        tags_low = " ".join(str(t).lower() for t in tags_raw)
 
-                        # Match in title, body, or tags
-                        title_match = q_lower in fp.stem.lower()
-                        body_match = q_lower in body.lower()
-                        tags_match = any(q_lower in str(t).lower() for t in meta.get("tags", []))
+                        score = 0
+                        if q_lower in title_low:
+                            score += 5
+                        if q_lower in tags_low:
+                            score += 4
+                        if q_lower in body_low:
+                            score += 3
 
-                        if title_match or body_match or tags_match:
-                            # Extract snippet
-                            snippet = ""
-                            if body_match:
-                                idx = body.lower().find(q_lower)
-                                start = max(0, idx - 60)
-                                end = min(len(body), idx + 140)
+                        matched_tokens = 0
+                        first_body_idx = -1
+                        for tok in tokens:
+                            hit = False
+                            if tok in title_low:
+                                score += 2
+                                hit = True
+                            if tok in tags_low:
+                                score += 2
+                                hit = True
+                            idx = body_low.find(tok)
+                            if idx != -1:
+                                score += 1
+                                hit = True
+                                if first_body_idx == -1 or idx < first_body_idx:
+                                    first_body_idx = idx
+                            if hit:
+                                matched_tokens += 1
+
+                        if score > 0 and matched_tokens > 0:
+                            if matched_tokens == len(tokens) and len(tokens) > 1:
+                                score += 3
+
+                            anchor = body_low.find(q_lower)
+                            if anchor == -1:
+                                anchor = first_body_idx
+
+                            if anchor != -1:
+                                start = max(0, anchor - 60)
+                                end = min(len(body), anchor + 140)
                                 snippet = ("..." if start > 0 else "") + body[start:end].strip() + ("..." if end < len(body) else "")
                             else:
-                                snippet = body[:160].strip() + "..."
+                                snippet = body[:160].strip() + ("..." if len(body) > 160 else "")
 
-                            # Extract wikilinks [[Link]]
                             wikilinks = re.findall(r"\[\[(.*?)\]\]", body)
 
                             results.append({
                                 "title": fp.stem,
                                 "path": str(fp.relative_to(self.vault_path)),
                                 "snippet": snippet,
-                                "tags": meta.get("tags", []),
+                                "tags": tags_raw,
                                 "wikilinks": wikilinks[:5],
-                                "score": 2 if title_match else 1,
+                                "score": score,
                             })
                     except Exception:
                         continue

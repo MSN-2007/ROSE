@@ -96,6 +96,34 @@ Copy and append this template under **Agent Activity Log** (newest entries at th
   - Always run `git pull --rebase origin main` before pushing since multiple agents/contributors are actively committing to `main`.
 - **Handoff / Next Step:** Wire `ConnectorManager.send_message()` into `core/tool_declarations.py` and `core/tool_dispatcher.py`.
 
+### [2026-12-24 18:30] — Antigravity — 90-Day Automatic Conversation & Session Pruning
+- **Branch / Commit:** `main` (working tree)
+- **Scope:** Added 90-day conversation retention (`CONVERSATION_RETENTION_DAYS = 90`) and automatic pruning (`prune_old_conversations`, `append_conversation_turn`, `load_conversations`) in `memory/memory_manager.py`, wired startup + daily background pruning and turn persistence into `main.py`, isolated `CONVERSATION_LOG_PATH` in `tests/conftest.py`, and added unit tests in `tests/test_conversation_retention.py`.
+- **Files Touched:** `memory/memory_manager.py`, `main.py`, `tests/conftest.py`, `tests/test_conversation_retention.py`, `LOGS.md`, `PROGRESS.md`
+- **Verification:** `.\.venv\Scripts\python.exe run_tests.py` — **121 passed, 2 skipped, 0 failed**.
+- **Decisions / Gotchas:**
+  - Pruning runs automatically on startup, on every conversation write/read, on `save_session_summary()` / `pop_last_session()`, and once every 24 hours in `_run_session_saver()`.
+- **Handoff / Next Step:** Commit & push when requested.
+
+### [2026-12-24 18:33] — Antigravity — Obsidian Vault Auto-Setup & Multi-Keyword Search
+- **Branch / Commit:** `main` (working tree)
+- **Scope:** Added Obsidian Desktop vault auto-discovery (`obsidian.json`), `auto_setup_vault()` (creates `.obsidian/`, `Daily Notes/`, `Projects/`, `Research/`, `Welcome.md` if empty and persists to `config/api_keys.json`), and upgraded `search_notes()` to multi-keyword relevance scoring across title, tags, and body; wired auto-setup into `setup.py`, `main.py` startup, and `actions/obsidian_tool.py` (`setup`/`status` actions); added isolated tests in `tests/test_obsidian_autosetup.py`.
+- **Files Touched:** `connectors/obsidian_connector.py`, `actions/obsidian_tool.py`, `setup.py`, `main.py`, `tests/conftest.py`, `tests/test_obsidian_autosetup.py`, `LOGS.md`, `PROGRESS.md`
+- **Verification:** `.\.venv\Scripts\python.exe run_tests.py` — **124 passed, 2 skipped, 0 failed**.
+- **Decisions / Gotchas:**
+  - `OBSIDIAN_APP_CONFIG` and `CONFIG_FILE` in `connectors/obsidian_connector.py` are redirected in `tests/conftest.py` so tests never touch real user vaults or configs.
+- **Handoff / Next Step:** Commit & push 90-day conversation pruning + Obsidian auto-setup when requested.
+
+### [2026-12-24 18:40] — Antigravity (Swarm) — 4-Tier Memory Architecture & Self-Improving Skill Engine
+- **Branch / Commit:** `main`
+- **Scope:** Implemented ROSE's 4-tier Memory Architecture (`memory/memory_architecture.py`, `MEMORY_ARCHITECTURE.md`), 180-day stale-note pruning preserving `identity`/`preferences` in `memory/memory_manager.py`, and the headless Self-Improving Skill Engine (`core/self_improvement.py` + `core/learning.py` hooks) with repair/crystallize/archive triggers and Security Broker Tier 2 gating; added 17 isolated tests (`tests/test_memory_architecture.py`, `tests/test_self_improvement.py`).
+- **Files Touched:** `memory/memory_architecture.py`, `memory/memory_manager.py`, `MEMORY_ARCHITECTURE.md`, `core/self_improvement.py`, `core/learning.py`, `tests/conftest.py`, `tests/test_memory_architecture.py`, `tests/test_self_improvement.py`, `LOGS.md`, `PROGRESS.md`
+- **Verification:** `.\.venv\Scripts\python.exe run_tests.py` — **141 passed, 2 skipped, 0 failed**.
+- **Decisions / Gotchas:**
+  - Retention policy: Working (session/idle), Episodic conversations/sessions (90d), Semantic `identity`/`preferences` (permanent) vs `notes`/`wishes` (180d unless pinned/reinforced), Procedural traces (30d compacted to `trace_summaries.json`) & feedback logs (90d).
+  - Skill updates: `repair` (≥2 recent failures or <60% over ≥3 runs), `crystallize` (≥3 consecutive successes), `archive_candidate` (>180d unused or <40% over ≥5 runs); live promotion gated at Tier 2 via `SecurityBroker`.
+- **Handoff / Next Step:** Committed & pushed cleanly to `main`.
+
 ### [2026-12-24 18:24] — Antigravity — Enforce Task-First / Headless Architecture
 - **Branch / Commit:** `main` (working tree)
 - **Scope:** Added `core/headless_ui.py` and `--headless` / `--skill` CLI modes in `main.py` (lazy-importing `ui.py` only when UI mode is used); added "Task Execution First, Minimal UI" operating principle to `AGENTS.md`, `VISION.md`, and `STANDARDS.md`; added `memcompression` and `msmpeng.exe` to protected Windows processes in `ram_optimizer.py` after live testing.

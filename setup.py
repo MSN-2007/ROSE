@@ -135,6 +135,15 @@ def voice_cloning() -> bool:
     return run(PYTHON, "-m", "pip", "install", "torch", "torchaudio", "coqui-tts[codec]")
 
 
+def obsidian_vault() -> bool:
+    code = (
+        "from connectors.obsidian_connector import get_obsidian_connector; "
+        "res = get_obsidian_connector().auto_setup_vault(); "
+        "print(f\"   Obsidian vault ready: {res['vault_path']} ({res['note_count']} notes)\")"
+    )
+    return run(PYTHON, "-c", code)
+
+
 def check() -> bool:
     """Say what works, without installing anything."""
     ready = PYTHON.exists()
@@ -172,7 +181,8 @@ def main() -> int:
     missing = []
     for number, (title, step) in enumerate((
             ("Browser for web tasks", browser), ("Ollama", lambda: install_ollama(args.yes)),
-            ("Language model", lambda: language_model(args.yes)), ("Speech recognition model", speech), ("Wake phrase models", wake_word)), 2):
+            ("Language model", lambda: language_model(args.yes)), ("Speech recognition model", speech), ("Wake phrase models", wake_word),
+            ("Obsidian vault auto-setup", obsidian_vault)), 2):
         print(f"{number}. {title}")
         if not step():
             missing.append(title)
