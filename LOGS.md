@@ -13,6 +13,7 @@ Keep this table accurate so concurrent agents do not edit the same files simulta
 | Agent / Tool | Branch / Worktree | Claimed Files / Modules | Status | Started (UTC/Local) | Notes |
 |---|---|---|---|---|---|
 | 404Vardan (local, graphics card) | `main` | `evals/`, `training/`, `core/prompt.txt`, `core/prompting.py`, `core/llm_client.py`, `skills/library/build-3d-scene/`, `pick_model()` | In progress | 2026-12-24 | Model testing, tuning and training |
+| 404Vardan (cloud session) | `claude/wonderful-goldberg-9x489j` | `actions/file_processor.py`, `actions/task_scheduler.py`, `actions/idle.py`, `core/tool_dispatcher.py`, `skills/manager.py`, `main.py` (scheduler hook), `dashboard/static/app.js` (Automations) | In progress | 2026-12-24 | File tool repairs, jobs that wait for idle time |
 
 ---
 

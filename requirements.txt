@@ -27,6 +27,8 @@ pywinauto; sys_platform == "win32"
 pywin32; sys_platform == "win32"
 qrcode[pil]
 pypdf
+pandas
+openpyxl
 python-docx
 python-dateutil
 icalendar

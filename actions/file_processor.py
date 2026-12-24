@@ -20,6 +20,7 @@ import re
 import json
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -60,9 +61,55 @@ def _file_size_str(path: Path) -> str:
     return f"{size/1024**3:.1f} GB"
 
 def _output_path(src: Path, suffix: str, new_ext: str = None) -> Path:
+    """A new file next to the source. Existing files are never overwritten."""
     ext  = new_ext or src.suffix
-    name = f"{src.stem}_{suffix}{ext}"
-    return src.parent / name
+    name = f"{src.stem}_{re.sub(r'[^\w.-]+', '_', suffix)[:40]}"
+    out, n = src.parent / f"{name}{ext}", 2
+    while out.exists():
+        out, n = src.parent / f"{name} ({n}){ext}", n + 1
+    return out
+
+
+def _with_instruction(task: str, params: dict) -> str:
+    """The task for the model, with the user's own words when there are any."""
+    wish = str(params.get("instruction") or "").strip()
+    return f"{task}\n\nThe user asked: {wish}" if wish else task
+
+
+def _ffmpeg(args: list, out: Path, timeout: int = 300) -> None:
+    """Run ffmpeg to create `out`. Raises RuntimeError with the reason when it fails."""
+    if not shutil.which("ffmpeg"):
+        raise RuntimeError("ffmpeg isn't installed. Get it from https://ffmpeg.org/download.html")
+    try:
+        done = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", *map(str, args), str(out), "-y"],
+                              capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+        problem = "" if done.returncode == 0 else (done.stderr.strip().splitlines() or ["ffmpeg failed"])[-1][:300]
+    except subprocess.TimeoutExpired:
+        problem = f"it took longer than {timeout // 60} minutes"
+    if problem:
+        out.unlink(missing_ok=True)   # a half-written file looks like a finished one
+        raise RuntimeError(problem)
+
+
+def _media_info(path: Path) -> dict:
+    """ffprobe's description of an audio or video file, or {} without ffprobe."""
+    try:
+        done = subprocess.run(["ffprobe", "-v", "quiet", "-print_format", "json", "-show_format", "-show_streams", str(path)],
+                              capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10)
+        return json.loads(done.stdout) if done.returncode == 0 else {}
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return {}
+
+
+def _length(info: dict) -> str:
+    mins, secs = divmod(int(float(info.get("format", {}).get("duration") or 0)), 60)
+    return f"{mins}m {secs}s"
+
+
+def _trim_args(params: dict) -> list:
+    end = str(params.get("end") or "")
+    return ["-ss", str(params.get("start") or "0"), *(["-to", end] if end and end != "0" else [])]
+
 
 def _process_image(path: Path, action: str, params: dict, speak=None) -> str:
     try:
@@ -127,7 +174,7 @@ def _process_image(path: Path, action: str, params: dict, speak=None) -> str:
                    "webp": "WEBP", "bmp": "BMP", "tiff": "TIFF"}
         pil_fmt = fmt_map.get(fmt, fmt.upper())
         try:
-            img = Image.open(path).convert("RGB") if fmt == "jpg" else Image.open(path)
+            img = Image.open(path).convert("RGB") if fmt in ("jpg", "jpeg") else Image.open(path)
             out = _output_path(path, "converted", f".{fmt}")
             img.save(out, pil_fmt)
             return f"Converted to {fmt.upper()}. Saved: {out.name}"
@@ -159,26 +206,30 @@ def _process_image(path: Path, action: str, params: dict, speak=None) -> str:
 def _process_pdf(path: Path, action: str, params: dict, speak=None) -> str:
     action = action or "summarize"
 
+    try:
+        from pypdf import PdfReader
+        reader = PdfReader(str(path))
+        if reader.is_encrypted and not reader.decrypt(""):
+            return "This PDF needs a password."
+        pages = len(reader.pages)
+    except ImportError:
+        return "pypdf is not installed. Run: python setup.py"
+    except Exception as e:
+        return f"Could not read this PDF: {e}"
+
     def _extract_pdf_text(max_chars=50000) -> str:
         text = ""
-        try:
-            import pdfplumber
-            with pdfplumber.open(path) as pdf:
-                for page in pdf.pages:
-                    text += (page.extract_text() or "") + "\n"
-        except ImportError:
-            try:
-                import PyPDF2
-                with open(path, "rb") as f:
-                    reader = PyPDF2.PdfReader(f)
-                    for page in reader.pages:
-                        text += page.extract_text() + "\n"
-            except ImportError:
-                return ""
+        for page in reader.pages:
+            text += (page.extract_text() or "") + "\n"
+            if len(text) > max_chars:
+                break
         return text[:max_chars]
 
+    if action not in ("summarize", "extract_text", "translate_hint", "analyze", "reformat", "info", "to_word"):
+        params, action = {**params, "instruction": f"{action} {params.get('instruction') or ''}"}, "analyze"
+
     if action in ("summarize", "extract_text", "translate_hint", "analyze", "reformat"):
-        text = _extract_pdf_text()
+        text = _extract_pdf_text(5_000_000 if action == "extract_text" else 50_000)
         if not text.strip():
             return "Could not extract text from PDF (may be scanned/image-based)."
 
@@ -195,7 +246,7 @@ def _process_pdf(path: Path, action: str, params: dict, speak=None) -> str:
         }
         try:
             model    = _gemini_client()
-            response = model.generate_content(prompt_map.get(action, f"Analyze:\n\n{text}"))
+            response = model.generate_content(_with_instruction(prompt_map[action], params))
             result   = response.text.strip()
             if len(result) > 600 and params.get("save", True):
                 out = _output_path(path, action, ".txt")
@@ -206,17 +257,11 @@ def _process_pdf(path: Path, action: str, params: dict, speak=None) -> str:
             return f"AI analysis failed: {e}"
 
     if action == "info":
-        try:
-            import pdfplumber
-            with pdfplumber.open(path) as pdf:
-                pages = len(pdf.pages)
-            return f"PDF: {pages} pages, size: {_file_size_str(path)}"
-        except Exception:
-            return f"PDF size: {_file_size_str(path)}"
+        return f"PDF: {pages} page{'' if pages == 1 else 's'}, size: {_file_size_str(path)}"
 
     if action == "to_word":
-        text = _extract_pdf_text()
-        if not text:
+        text = _extract_pdf_text(5_000_000)
+        if not text.strip():
             return "Could not extract text to convert."
         try:
             from docx import Document
@@ -230,8 +275,8 @@ def _process_pdf(path: Path, action: str, params: dict, speak=None) -> str:
             return f"Converted to Word document. Saved: {out.name}"
         except ImportError:
             return "python-docx not installed. Run: pip install python-docx"
+    return "Done."
 
-    return f"Unknown PDF action: '{action}'. Try: summarize, extract_text, info, to_word"
 
 def _process_text_doc(path: Path, file_type: str, action: str,
                        params: dict, speak=None) -> str:
@@ -243,10 +288,8 @@ def _process_text_doc(path: Path, file_type: str, action: str,
                 from docx import Document
                 doc  = Document(path)
                 return "\n".join(p.text for p in doc.paragraphs)
-            except ImportError:
-                return "python-docx not installed."
             except Exception as e:
-                return f"Read failed: {e}"
+                raise RuntimeError(f"could not open the Word document: {e}") from e
         else:
             return path.read_text(encoding="utf-8", errors="ignore")
 
@@ -254,10 +297,10 @@ def _process_text_doc(path: Path, file_type: str, action: str,
     if not content.strip():
         return "File appears to be empty."
 
-    if action == "word_count":
+    if action in ("word_count", "info"):
         words = len(content.split())
         chars = len(content)
-        lines = content.count("\n")
+        lines = len(content.splitlines())
         return f"Word count: {words} words, {chars} characters, {lines} lines."
 
     if action == "extract_text":
@@ -267,7 +310,6 @@ def _process_text_doc(path: Path, file_type: str, action: str,
             return f"Text extracted. Saved: {out.name}"
         return content[:2000]
 
-    instruction = params.get("instruction", "")
     prompt_map  = {
         "summarize":  f"Summarize this document concisely:\n\n{content[:40000]}",
         "analyze":    f"Analyze this document:\n\n{content[:40000]}",
@@ -275,17 +317,12 @@ def _process_text_doc(path: Path, file_type: str, action: str,
         "fix":        f"Fix grammar, spelling and style issues in this text:\n\n{content[:40000]}",
         "translate_hint": f"What language is this and what does it say? Summarize:\n\n{content[:10000]}",
         "to_bullet":  f"Convert this text into a clear bullet-point summary:\n\n{content[:40000]}",
-        "custom":     f"{instruction}\n\n{content[:40000]}",
     }
-
-    if action not in prompt_map:
-
-        action  = "custom"
-        instruction = action
+    prompt = prompt_map.get(action, f"Task: {action}\n\n{content[:40000]}")
 
     try:
         model    = _gemini_client()
-        response = model.generate_content(prompt_map[action])
+        response = model.generate_content(_with_instruction(prompt, params))
         result   = response.text.strip()
         if len(result) > 600 and params.get("save", True):
             out = _output_path(path, action, ".txt")
@@ -301,13 +338,14 @@ def _process_data(path: Path, file_type: str, action: str,
     try:
         import pandas as pd
     except ImportError:
-        return "pandas not installed. Run: pip install pandas openpyxl"
+        return "pandas is not installed. Run: python setup.py"
 
     action = action or "analyze"
 
     try:
         if file_type == "csv":
-            df = pd.read_csv(path, encoding="utf-8", errors="replace")
+            df = pd.read_csv(path, encoding="utf-8-sig", encoding_errors="replace",
+                             sep="\t" if path.suffix.lower() == ".tsv" else ",")
         else:
             df = pd.read_excel(path)
     except Exception as e:
@@ -315,7 +353,7 @@ def _process_data(path: Path, file_type: str, action: str,
 
     if action == "info":
         return (f"Rows: {len(df)}, Columns: {len(df.columns)}\n"
-                f"Columns: {', '.join(df.columns.tolist())}\n"
+                f"Columns: {', '.join(map(str, df.columns))}\n"
                 f"Size: {_file_size_str(path)}")
 
     if action == "stats":
@@ -332,14 +370,14 @@ def _process_data(path: Path, file_type: str, action: str,
                    f"Give insights, patterns, and notable findings.")
         try:
             model    = _gemini_client()
-            response = model.generate_content(prompt)
+            response = model.generate_content(_with_instruction(prompt, params))
             return response.text.strip()
         except Exception as e:
             return f"AI analysis failed: {e}"
 
     if action in ("convert", "to_csv", "to_excel", "to_json"):
         fmt = {"to_csv": "csv", "to_excel": "xlsx", "to_json": "json",
-               "convert": params.get("format", "csv")}.get(action, "csv")
+               "convert": str(params.get("format") or "csv").lower().lstrip(".")}.get(action, "csv")
         try:
             if fmt == "csv":
                 out = _output_path(path, "converted", ".csv")
@@ -350,6 +388,8 @@ def _process_data(path: Path, file_type: str, action: str,
             elif fmt == "json":
                 out = _output_path(path, "converted", ".json")
                 df.to_json(out, orient="records", force_ascii=False, indent=2)
+            else:
+                return f"Can't convert a table to {fmt}. Use csv, xlsx or json."
             return f"Converted to {fmt.upper()}. Saved: {out.name}"
         except Exception as e:
             return f"Convert failed: {e}"
@@ -359,26 +399,35 @@ def _process_data(path: Path, file_type: str, action: str,
         value     = params.get("value", "")
         condition = params.get("condition", "equals")
         if not col or col not in df.columns:
-            return f"Column '{col}' not found. Available: {', '.join(df.columns)}"
+            return f"Column '{col}' not found. Available: {', '.join(map(str, df.columns))}"
         try:
-            if condition == "equals":     filtered = df[df[col] == value]
-            elif condition == "contains": filtered = df[df[col].astype(str).str.contains(str(value), case=False)]
+            same = df[col].astype(str).str.strip().str.casefold() == str(value).strip().casefold()
+            if pd.api.types.is_numeric_dtype(df[col]) and not pd.api.types.is_bool_dtype(df[col]):
+                try:
+                    same = df[col] == float(value)
+                except ValueError:
+                    pass   # text never equals a number
+            if condition == "equals":     filtered = df[same]
+            elif condition == "contains": filtered = df[df[col].astype(str).str.contains(str(value), case=False, regex=False)]
             elif condition == "gt":       filtered = df[df[col] > float(value)]
             elif condition == "lt":       filtered = df[df[col] < float(value)]
-            else:                         filtered = df[df[col] == value]
+            else:
+                return f"Unknown condition '{condition}'. Use equals, contains, gt or lt."
             out = _output_path(path, "filtered", ".csv")
             filtered.to_csv(out, index=False)
-            return f"Filtered: {len(filtered)} rows match. Saved: {out.name}"
+            return f"Filtered: {len(filtered)} {'row matches' if len(filtered) == 1 else 'rows match'}. Saved: {out.name}"
         except Exception as e:
             return f"Filter failed: {e}"
 
     if action == "sort":
-        col = params.get("column", df.columns[0])
-        asc = params.get("ascending", True)
+        col = params.get("column") or df.columns[0]
+        if col not in df.columns:
+            return f"Column '{col}' not found. Available: {', '.join(map(str, df.columns))}"
+        asc = str(params.get("ascending", True)).lower() not in ("false", "0", "no")
         try:
             sorted_df = df.sort_values(col, ascending=asc)
-            out = _output_path(path, "sorted", path.suffix)
-            sorted_df.to_csv(out, index=False)
+            out = _output_path(path, "sorted", ".csv" if file_type == "csv" else ".xlsx")
+            sorted_df.to_csv(out, index=False) if file_type == "csv" else sorted_df.to_excel(out, index=False)
             return f"Sorted by '{col}'. Saved: {out.name}"
         except Exception as e:
             return f"Sort failed: {e}"
@@ -387,7 +436,7 @@ def _process_data(path: Path, file_type: str, action: str,
     try:
         model    = _gemini_client()
         response = model.generate_content(
-            f"Task: {action}\nDataset ({len(df)} rows, cols: {list(df.columns)}):\n{preview}"
+            _with_instruction(f"Task: {action}\nDataset ({len(df)} rows, cols: {list(df.columns)}):\n{preview}", params)
         )
         return response.text.strip()
     except Exception as e:
@@ -432,9 +481,20 @@ def _process_json(path: Path, action: str, params: dict, speak=None) -> str:
                 return f"Converted to CSV. Saved: {out.name}"
             return "JSON must be an array of objects to convert to CSV."
         except ImportError:
-            return "pandas not installed."
+            return "pandas is not installed. Run: python setup.py"
 
     return _process_json(path, "analyze", {"instruction": action})
+
+def _process_xml(path: Path, action: str, params: dict, speak=None) -> str:
+    if action in ("validate", "info"):
+        import xml.etree.ElementTree as ET
+        try:
+            root = ET.parse(path).getroot()
+            return f"Valid XML. Root: {root.tag}, {len(root)} items inside it, size: {_file_size_str(path)}"
+        except ET.ParseError as e:
+            return f"Invalid XML: {e}"
+    return _process_text_doc(path, "xml", action or "analyze", params, speak)
+
 
 def _process_code(path: Path, action: str, params: dict, speak=None) -> str:
     action  = action or "explain"
@@ -445,7 +505,7 @@ def _process_code(path: Path, action: str, params: dict, speak=None) -> str:
         if ext == "py":
             try:
                 result = subprocess.run(
-                    ["python", str(path)],
+                    [sys.executable, str(path)],
                     capture_output=True, text=True, timeout=30
                 )
                 out = result.stdout or result.stderr
@@ -496,203 +556,99 @@ def _process_code(path: Path, action: str, params: dict, speak=None) -> str:
 
 def _process_audio(path: Path, action: str, params: dict, speak=None) -> str:
     action = action or "transcribe"
+    try:
+        if action == "info":
+            info   = _media_info(path)
+            stream = next((x for x in info.get("streams", []) if x.get("codec_type") == "audio"), None)
+            if not stream:
+                return f"Audio file: {_file_size_str(path)} (install ffmpeg for more detail)"
+            return f"Audio: {_length(info)}, {stream.get('channels')} ch, {stream.get('sample_rate')}Hz, {_file_size_str(path)}"
 
-    if action == "info":
-        try:
-            from pydub import AudioSegment
-            audio    = AudioSegment.from_file(path)
-            duration = len(audio) / 1000
-            mins, secs = divmod(int(duration), 60)
-            return (f"Audio: {mins}m {secs}s, "
-                    f"{audio.channels} ch, "
-                    f"{audio.frame_rate}Hz, "
-                    f"{_file_size_str(path)}")
-        except ImportError:
-            return f"Audio file: {_file_size_str(path)} (install pydub for more info)"
-        except Exception as e:
-            return f"Info failed: {e}"
+        if action == "transcribe":
+            from core.stt import transcribe_file
+            result = transcribe_file(path)
+            if not result:
+                return "I heard no speech in that recording."
+            if not params.get("save", True):
+                return result
+            out = _output_path(path, "transcript", ".txt")
+            out.write_text(result, encoding="utf-8")
+            return f"Transcription saved: {out.name}\n\nPreview: {result[:300]}"
 
-    if action == "transcribe":
-        try:
-            model   = _gemini_client()
-            content = path.read_bytes()
-            mime    = {
-                "mp3": "audio/mp3", "wav": "audio/wav",
-                "ogg": "audio/ogg", "m4a": "audio/mp4",
-                "aac": "audio/aac", "flac": "audio/flac",
-            }.get(path.suffix.lstrip(".").lower(), "audio/mpeg")
-            response = model.generate_content([
-                "Transcribe all speech in this audio file accurately.",
-                {"mime_type": mime, "data": content}
-            ])
-            result = response.text.strip()
-            if params.get("save", True):
-                out = _output_path(path, "transcript", ".txt")
-                out.write_text(result, encoding="utf-8")
-                return f"Transcription saved: {out.name}\n\nPreview: {result[:300]}"
-            return result
-        except Exception as e:
-            return f"Transcription failed: {e}"
-
-    if action == "convert":
-        fmt = params.get("format", "mp3").lstrip(".")
-        try:
-            from pydub import AudioSegment
-            audio = AudioSegment.from_file(path)
-            out   = _output_path(path, "converted", f".{fmt}")
-            audio.export(out, format=fmt)
+        if action == "convert":
+            fmt = _media_format(params, "mp3")
+            out = _output_path(path, "converted", f".{fmt}")
+            _ffmpeg(["-i", path], out)
             return f"Converted to {fmt.upper()}. Saved: {out.name}"
-        except ImportError:
-            return "pydub not installed. Run: pip install pydub"
-        except Exception as e:
-            return f"Convert failed: {e}"
 
-    if action == "trim":
-        start = float(params.get("start", 0))
-        end   = float(params.get("end",   0))
-        try:
-            from pydub import AudioSegment
-            audio   = AudioSegment.from_file(path)
-            end_ms  = int(end * 1000)   if end   else len(audio)
-            trimmed = audio[int(start * 1000):end_ms]
-            out     = _output_path(path, f"trim_{int(start)}s_{int(end)}s")
-            trimmed.export(out, format=path.suffix.lstrip("."))
-            return f"Trimmed audio ({int(start)}s–{int(end)}s). Saved: {out.name}"
-        except ImportError:
-            return "pydub not installed."
-        except Exception as e:
-            return f"Trim failed: {e}"
-
+        if action == "trim":
+            out = _output_path(path, "trim")
+            _ffmpeg(["-i", path, *_trim_args(params)], out)
+            return f"Trimmed. Saved: {out.name}"
+    except Exception as e:
+        return f"Audio {action} failed: {e}"
     return f"Unknown audio action: '{action}'. Try: transcribe, info, convert, trim"
+
+
+def _media_format(params: dict, default: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(params.get("format") or default).lower()) or default
+
 
 def _process_video(path: Path, action: str, params: dict, speak=None) -> str:
     action = action or "info"
+    try:
+        if action == "info":
+            info   = _media_info(path)
+            stream = next((x for x in info.get("streams", []) if x.get("codec_type") == "video"), None)
+            if not stream:
+                return f"Video file: {_file_size_str(path)} (install ffmpeg for more detail)"
+            return (f"Video: {_length(info)}, {stream.get('width', '?')}x{stream.get('height', '?')}, "
+                    f"{stream.get('r_frame_rate', '?')} fps, {_file_size_str(path)}")
 
-
-    def _ffmpeg_available() -> bool:
-        try:
-            subprocess.run(["ffmpeg", "-version"], capture_output=True, timeout=3)
-            return True
-        except Exception:
-            return False
-
-    if action == "info":
-        try:
-            result = subprocess.run(
-                ["ffprobe", "-v", "quiet", "-print_format", "json",
-                 "-show_format", "-show_streams", str(path)],
-                capture_output=True, text=True, timeout=10
-            )
-            data     = json.loads(result.stdout)
-            fmt      = data.get("format", {})
-            duration = float(fmt.get("duration", 0))
-            mins, secs = divmod(int(duration), 60)
-            size     = _file_size_str(path)
-            streams  = data.get("streams", [])
-            video_s  = next((s for s in streams if s["codec_type"] == "video"), {})
-            w        = video_s.get("width", "?")
-            h        = video_s.get("height", "?")
-            fps      = video_s.get("r_frame_rate", "?")
-            return f"Video: {mins}m {secs}s, {w}x{h}, {fps} fps, {size}"
-        except Exception:
-            return f"Video file: {_file_size_str(path)}"
-
-    if action == "extract_audio":
-        if not _ffmpeg_available():
-            return "ffmpeg not found. Install ffmpeg to extract audio."
-        out = _output_path(path, "audio", ".mp3")
-        try:
-            subprocess.run(
-                ["ffmpeg", "-i", str(path), "-q:a", "0", "-map", "a", str(out), "-y"],
-                capture_output=True, timeout=300
-            )
+        if action == "extract_audio":
+            out = _output_path(path, "audio", ".mp3")
+            _ffmpeg(["-i", path, "-q:a", "0", "-map", "a"], out)
             return f"Audio extracted. Saved: {out.name}"
-        except Exception as e:
-            return f"Extract audio failed: {e}"
 
-    if action == "trim":
-        start = params.get("start", "00:00:00")
-        end   = params.get("end",   "")
-        if not _ffmpeg_available():
-            return "ffmpeg not found."
-        out = _output_path(path, f"trim", path.suffix)
-        try:
-            cmd = ["ffmpeg", "-i", str(path), "-ss", str(start)]
-            if end:
-                cmd += ["-to", str(end)]
-            cmd += ["-c", "copy", str(out), "-y"]
-            subprocess.run(cmd, capture_output=True, timeout=600)
-            return f"Trimmed video saved: {out.name}"
-        except Exception as e:
-            return f"Trim failed: {e}"
+        if action == "trim":
+            out = _output_path(path, "trim")
+            _ffmpeg(["-i", path, *_trim_args(params), "-c", "copy"], out, 600)
+            return f"Trimmed. Saved: {out.name}"
 
-    if action == "extract_frame":
-        timestamp = params.get("timestamp", "00:00:01")
-        if not _ffmpeg_available():
-            return "ffmpeg not found."
-        out = _output_path(path, f"frame_{timestamp.replace(':', '')}", ".jpg")
-        try:
-            subprocess.run(
-                ["ffmpeg", "-i", str(path), "-ss", timestamp,
-                 "-vframes", "1", str(out), "-y"],
-                capture_output=True, timeout=30
-            )
-            return f"Frame extracted at {timestamp}. Saved: {out.name}"
-        except Exception as e:
-            return f"Extract frame failed: {e}"
+        if action == "extract_frame":
+            at  = str(params.get("timestamp") or "00:00:01")
+            out = _output_path(path, f"frame_{at.replace(':', '')}", ".jpg")
+            _ffmpeg(["-i", path, "-ss", at, "-vframes", "1"], out, 60)
+            if not out.exists():
+                return f"Video extract_frame failed: the video has no picture at {at}."
+            return f"Frame extracted at {at}. Saved: {out.name}"
 
-    if action == "compress":
-        crf = int(params.get("quality", 28))  
-        if not _ffmpeg_available():
-            return "ffmpeg not found."
-        out = _output_path(path, f"compressed_crf{crf}", ".mp4")
-        try:
-            subprocess.run(
-                ["ffmpeg", "-i", str(path),
-                 "-c:v", "libx264", "-crf", str(crf),
-                 "-preset", "medium", "-c:a", "copy",
-                 str(out), "-y"],
-                capture_output=True, timeout=1800
-            )
-            before = _file_size_str(path)
-            after  = _file_size_str(out)
-            return f"Compressed: {before} → {after}. Saved: {out.name}"
-        except Exception as e:
-            return f"Compress failed: {e}"
+        if action == "compress":
+            crf = int(params.get("quality") or 28)
+            out = _output_path(path, f"compressed_crf{crf}", ".mp4")
+            _ffmpeg(["-i", path, "-c:v", "libx264", "-crf", crf, "-preset", "medium", "-c:a", "copy"], out, 1800)
+            return f"Compressed: {_file_size_str(path)} → {_file_size_str(out)}. Saved: {out.name}"
 
-    if action == "transcribe":
-        if not _ffmpeg_available():
-            return "ffmpeg not found. Needed for video transcription."
-        tmp_audio = Path(tempfile.mktemp(suffix=".mp3"))
-        try:
-            subprocess.run(
-                ["ffmpeg", "-i", str(path), "-q:a", "0", "-map", "a",
-                 str(tmp_audio), "-y"],
-                capture_output=True, timeout=300
-            )
-            result = _process_audio(tmp_audio, "transcribe", params, speak)
-            return result
-        except Exception as e:
-            return f"Video transcription failed: {e}"
-        finally:
-            if tmp_audio.exists():
-                tmp_audio.unlink()
+        if action == "transcribe":
+            with tempfile.TemporaryDirectory() as tmp:
+                sound = Path(tmp) / f"{path.stem}.wav"
+                _ffmpeg(["-i", path, "-map", "a", "-ac", "1", "-ar", "16000"], sound)
+                result = _process_audio(sound, "transcribe", {**params, "save": False}, speak)
+            if result.startswith(("Audio transcribe failed", "I heard no speech")) or not params.get("save", True):
+                return result
+            out = _output_path(path, "transcript", ".txt")
+            out.write_text(result, encoding="utf-8")
+            return f"Transcription saved: {out.name}\n\nPreview: {result[:300]}"
 
-    if action == "convert":
-        fmt = params.get("format", "mp4").lstrip(".")
-        if not _ffmpeg_available():
-            return "ffmpeg not found."
-        out = _output_path(path, "converted", f".{fmt}")
-        try:
-            subprocess.run(
-                ["ffmpeg", "-i", str(path), str(out), "-y"],
-                capture_output=True, timeout=1800
-            )
+        if action == "convert":
+            fmt = _media_format(params, "mp4")
+            out = _output_path(path, "converted", f".{fmt}")
+            _ffmpeg(["-i", path], out, 1800)
             return f"Converted to {fmt.upper()}. Saved: {out.name}"
-        except Exception as e:
-            return f"Convert failed: {e}"
-
+    except Exception as e:
+        return f"Video {action} failed: {e}"
     return f"Unknown video action: '{action}'. Try: info, trim, extract_audio, extract_frame, compress, transcribe, convert"
+
 
 def _process_archive(path: Path, action: str, params: dict, speak=None) -> str:
     action = action or "list"
@@ -719,7 +675,9 @@ def _process_archive(path: Path, action: str, params: dict, speak=None) -> str:
         dest = Path(params.get("destination", str(path.parent / path.stem)))
         dest.mkdir(parents=True, exist_ok=True)
         try:
-            shutil.unpack_archive(path, dest)
+            # "data" refuses members that would land outside `dest`; zip files are always kept inside it.
+            safe = {} if path.suffix.lower() == ".zip" else {"filter": "data"}
+            shutil.unpack_archive(path, dest, **safe)
             return f"Extracted to: {dest}"
         except Exception as e:
             return f"Extract failed: {e}"
@@ -741,8 +699,8 @@ def _process_pptx(path: Path, action: str, params: dict, speak=None) -> str:
                         slide_text += shape.text.strip() + "\n"
                 text.append(slide_text)
             return "\n".join(text)
-        except ImportError:
-            return "python-pptx not installed."
+        except Exception as e:
+            raise RuntimeError(f"could not open the presentation: {e}") from e
 
     if action in ("summarize", "extract_text", "analyze"):
         text = _read_pptx_text()
@@ -799,7 +757,7 @@ def file_processor(parameters: dict, player=None, speak=None) -> str:
         "csv":     lambda p, a, pm, s: _process_data(p, "csv",   a, pm, s),
         "excel":   lambda p, a, pm, s: _process_data(p, "excel", a, pm, s),
         "json":    _process_json,
-        "xml":     lambda p, a, pm, s: _process_json(p, a, pm, s),  
+        "xml":     _process_xml,
         "code":    _process_code,
         "audio":   _process_audio,
         "video":   _process_video,

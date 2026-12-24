@@ -27,6 +27,27 @@ def transcribe(audio: np.ndarray, config: dict[str, Any]) -> str:
         return _shared[1].transcribe(audio)
 
 
+def read_audio(path: Any) -> np.ndarray:
+    """Any audio file as float32 mono 16 kHz. faster-whisper's own reader breaks on newer versions of `av`."""
+    import av
+    parts: list[np.ndarray] = []
+    with av.open(str(path)) as recording:
+        if not recording.streams.audio:
+            raise ValueError("there is no sound in this file")
+        resampler = av.AudioResampler(format="s16", layout="mono", rate=16000)
+        for frame in recording.decode(audio=0):
+            parts += [f.to_ndarray().reshape(-1) for f in resampler.resample(frame)]
+        parts += [f.to_ndarray().reshape(-1) for f in resampler.resample(None)]   # what the resampler still holds
+    return np.concatenate(parts).astype(np.float32) / 32768.0 if parts else np.zeros(0, np.float32)
+
+
+def transcribe_file(path: Any) -> str:
+    """Text of a recording, heard on this computer. '' when nobody speaks in it."""
+    from memory.config_manager import load_api_keys
+    audio = read_audio(path)
+    return transcribe(audio, load_api_keys()) if audio.size else ""
+
+
 class WhisperSTT:
     """Offline transcription using faster-whisper with graceful fallback."""
 
