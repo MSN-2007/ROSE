@@ -62,11 +62,11 @@ _SETTINGS: dict[str, tuple[type, Any]] = {
     "chat_days": (int, 90), "assistant_name": (str, "ROSE"), "user_name": (str, ""), "city": (str, ""), "mode": (str, ""),
     "llm_provider": (str, "ollama"), "llm_url": (str, "http://localhost:11434"), "llm_model": (str, "llama3.2"),
     "llm_context": (int, 8192), "embed_model": (str, ""), "image_url": (str, "http://127.0.0.1:7860"),
-    "tts_engine": (str, "kokoro"), "stt_model": (str, "base"), "wake_word_enabled": (bool, False),
+    "tts_engine": (str, "kokoro"), "stt_model": (str, "base"), "stt_language": (str, ""), "wake_word_enabled": (bool, False),
     "morning_brief_enabled": (bool, True), "proactive_enabled": (bool, True), "learning_enabled": (bool, True),
 }
 _CHOICES = {"mode": {"local", "gemini"}, "llm_provider": {"ollama", "openai"}, "tts_engine": {"kokoro", "edgetts", "xtts", "off"},
-            "stt_model": {"tiny", "base", "small", "medium", "large-v3"}}
+            "stt_language": {"", "en", "hi", "en+hi"}, "stt_model": {"tiny", "base", "small", "medium", "large-v3"}}
 
 
 class DashboardServer:
@@ -793,7 +793,7 @@ class DashboardServer:
                 if not VOICE_SAMPLE.exists():
                     raise HTTPException(400, "Record the voice to clone first, under Your own voice.")
             update_config(patch)
-            restart = {"mode", "tts_engine", "stt_model", "wake_word_enabled", "gemini_api_key", "assistant_name"} & patch.keys()
+            restart = {"mode", "tts_engine", "stt_model", "stt_language", "wake_word_enabled", "gemini_api_key", "assistant_name"} & patch.keys()
             return {"ok": True, "restart": bool(restart)}
 
         # Live connections. Browsers can't set headers here, so the token is the first message.

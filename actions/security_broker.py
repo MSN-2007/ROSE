@@ -583,6 +583,12 @@ class SecurityBroker:
 
     def match_reply(self, text: str) -> str | None:
         """'approve' / 'reject' when the whole utterance is a confirmation phrase, else None."""
+        from core.hinglish import is_hindi, usual
+        if is_hindi(str(text)):
+            said = usual(str(text))
+            if re.fullmatch(r"(haan )?(approve|confirm) (karo|kar do)", said):
+                return "approve"
+            return "reject" if re.fullmatch(r"(nahi )?(reject|cancel) (karo|kar do)|(nahi )?mat karo", said) else None
         clean = re.sub(r"[^a-z ]", "", str(text).lower()).strip()
         if self._APPROVE.fullmatch(clean):
             return "approve"

@@ -126,6 +126,8 @@ Then record under **Your own voice** in Settings, and choose **My cloned voice**
 **🎙️ Talk or type**<br>
 Speech is recognised on your computer. Dictate into the message box, or have a spoken conversation.
 
+You can write or speak Hinglish and Hindi. "Awaaz kam karo", "Spotify kholo" and "मौसम कैसा है" work, and ROSE answers the way you wrote. If you mix languages when you speak, choose **English, Hindi and Hinglish** under Settings, Voice. Typed Hinglish works better than spoken Hinglish for now: in a small test on real recordings, the default speech model got more than half the words wrong.
+
 </td>
 <td width="50%" valign="top">
 

@@ -17,6 +17,11 @@ from typing import Callable, Optional
 
 import numpy as np
 
+from core.hinglish import for_voice
+
+HINDI_VOICE = "hf_alpha"                    # Kokoro
+HINDI_EDGE_VOICE = "hi-IN-SwaraNeural"
+
 
 class _LazySoundDevice:
     """Loads sounddevice on first use, so ROSE still starts without PortAudio."""
@@ -120,12 +125,12 @@ class EdgeTTSEngine:
     def __init__(self, voice: str = "en-GB-SoniaNeural"):
         self.voice = voice
 
-    def speak(self, text: str) -> None:
+    def speak(self, text: str, hindi: bool = False) -> None:
         try:
             import edge_tts
             loop = asyncio.new_event_loop()
             try:
-                audio_bytes = loop.run_until_complete(self._synth(text))
+                audio_bytes = loop.run_until_complete(self._synth(for_voice(text), HINDI_EDGE_VOICE) if hindi else self._synth(text, self.voice))
             finally:
                 loop.close()
             if audio_bytes:
@@ -142,9 +147,9 @@ class EdgeTTSEngine:
         except Exception:
             pass
 
-    async def _synth(self, text: str) -> bytes:
+    async def _synth(self, text: str, voice: str) -> bytes:
         import edge_tts
-        comm = edge_tts.Communicate(text, self.voice)
+        comm = edge_tts.Communicate(text, voice)
         buf  = bytearray()
         async for chunk in comm.stream():
             if chunk["type"] == "audio":
@@ -252,6 +257,7 @@ class KokoroTTSEngine:
         self.voice     = voice
         self.speed     = speed
         self._pipeline = None
+        self._hindi    = None
         self._lock     = threading.Lock()
         self._init()   # blocking, but called from background thread
 
@@ -332,10 +338,22 @@ class KokoroTTSEngine:
         except Exception as e:
             print(f"[TTS] Kokoro warmup warning: {e}")
 
-    def speak(self, text: str) -> None:
+    def _hindi_pipeline(self):
+        """Kokoro's Hindi reader. It shares the loaded model, so only the small voice file is extra."""
+        if self._hindi is None:
+            self._hindi = _import_kokoro_pipeline()(lang_code="h", model=self._pipeline.model)
+        return self._hindi
+
+    def speak(self, text: str, hindi: bool = False) -> None:
         with self._lock:
             if self._pipeline is None:
                 self._init()
+            pipeline, voice = self._pipeline, self.voice
+            if hindi:
+                try:
+                    pipeline, voice, text = self._hindi_pipeline(), HINDI_VOICE, for_voice(text)
+                except Exception as e:
+                    print(f"[TTS] The Hindi voice isn't ready, using the usual one: {e}")
 
         # ── Concurrent synthesise + playback ────────────────────────────────
         # Kokoro generates audio chunks lazily.  Without threading, we:
@@ -348,7 +366,7 @@ class KokoroTTSEngine:
 
         def _synth():
             try:
-                for _, _, audio in self._pipeline(text, voice=self.voice, speed=self.speed):
+                for _, _, audio in pipeline(text, voice=voice, speed=self.speed):
                     if audio is not None:
                         arr = _to_numpy(audio)
                         arr = _compress_silence(arr)
@@ -382,7 +400,7 @@ class ElevenLabsTTSEngine:
         self.api_key  = api_key
         self.voice_id = voice_id
 
-    def speak(self, text: str) -> None:
+    def speak(self, text: str, hindi: bool = False) -> None:   # the model finds the language itself
         import requests
         headers = {
             "xi-api-key":   self.api_key,
@@ -442,8 +460,9 @@ class XTTSEngine:
         self._language = language
         self._tts = TTS(self.MODEL).to("cuda" if torch.cuda.is_available() else "cpu")
 
-    def speak(self, text: str) -> None:
-        samples = self._tts.tts(text=text, speaker_wav=str(VOICE_SAMPLE), language=self._language)
+    def speak(self, text: str, hindi: bool = False) -> None:
+        samples = self._tts.tts(text=for_voice(text) if hindi else text, speaker_wav=str(VOICE_SAMPLE),
+                                language="hi" if hindi else self._language)
         _play_np(np.asarray(samples, dtype=np.float32), 24_000)
 
 
@@ -471,6 +490,7 @@ class TTSPlayer:
         text:     str,
         on_start: Optional[Callable] = None,
         on_done:  Optional[Callable] = None,
+        hindi:    bool = False,
     ) -> None:
         """Synthesise and play text. BLOCKING – call from a dedicated thread."""
         try:
@@ -478,7 +498,7 @@ class TTSPlayer:
                 self._playing = True
             if on_start:
                 on_start()
-            self._engine.speak(text)
+            self._engine.speak(text, hindi=hindi)
         except Exception as e:
             print(f"[TTS] Error: {e}")
         finally:

@@ -405,3 +405,17 @@
 - Notes come from the record and not from a model, so they can't invent anything.
 **Open questions / blockers:** none
 **Next recommended task:** Encrypt the archive files.
+
+---
+
+## Session 14 — 2026-12-24 — 404Vardan
+
+**Worked on:** Hindi and Hinglish.
+**Status change:** Typed Hinglish: `[ ] -> [x]`. Spoken Hinglish: `[ ] -> [~]`.
+**Files touched:** see the matching entry in `LOGS.md`
+**Tests:** `python -m pytest -q`
+**Decisions/assumptions made:**
+- A word list instead of a model, so it costs no time.
+- "Haan" alone never approves an action.
+**Open questions / blockers:** Speech recognition for Hinglish needs a different model; one is chosen but not wired in.
+**Next recommended task:** Close the shell hole in app opening and the connector data path.

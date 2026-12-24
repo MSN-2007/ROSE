@@ -157,6 +157,8 @@ Masking finds common patterns and can miss a secret. The files are not encrypted
 
 ## Voice, phones and other computers
 
+**Hindi and Hinglish** (`core/hinglish.py`). A word list maps every spelling, in either script, to one usual spelling, to Devanagari for the voice, and to the English words that tool matching already knows. Instant commands, tool choice, skills, spoken approvals and the reply language all use it. Approving an action still needs a clear phrase such as "approve karo"; "haan" alone does nothing.
+
 **The wake phrase** (`core/wake_word.py`). Every 80 ms of microphone sound becomes a list of 96 numbers, using two small speech models that download once. A small network looks at the last two seconds of them. If it hears the phrase, the sentence goes to speech recognition. If not, the sound is dropped. For "Hey Rose", the transcript has to look like the phrase too. Teaching a phrase trains the same kind of network on your recordings against bundled ordinary speech, and keeps only the network.
 
 **The phone** (`dashboard/server.py`, `mobile/android/`).

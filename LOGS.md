@@ -22,6 +22,7 @@ Add items here when handing off incomplete work, follow-up tests, or review task
 
 | Priority | Task / Scope | Target Files | From Agent | Status | Details / Next Step |
 |---|---|---|---|---|---|
+| Normal | Finish spoken Hinglish | `core/stt.py`, `core/tts.py` | 404Vardan | Open | Use `MSpider3/whisper-hindi2hinglish-swift-ct2` at revision `484362f` (Apache-2.0) for `stt_language` "en+hi". 8 real clips: 34% of words wrong, against 61% for `base`, and about twice as fast. Then try Kokoro's Hindi voice, which needs Python 3.12 or older |
 | Normal | Background wake-word listener | `core/wake_word.py`, `core/local_orchestrator.py` | Antigravity | Done | Built. Try it with real microphones and voices |
 
 ---
@@ -167,3 +168,11 @@ Copy and append this template under **Agent Activity Log** (newest entries at th
   - `main.py` no longer writes `memory/conversations.json`. It was a second copy of what `rose.db` already holds, and it stayed behind when a chat was deleted. The functions are unchanged, and entries already in the file still expire after 90 days.
   - Only `memory/archive.py` may delete old conversations. Don't add them back to `_KEEP` in `memory/db.py`.
 - **Handoff / Next Step:** Optional encryption of the archive files.
+
+### [2026-12-24 14:20] — 404Vardan — Hindi and Hinglish
+- **Branch / Commit:** `main`
+- **Scope:** Requests, instant commands, approvals and replies in Hindi and Hinglish. A language setting for speech and a Hindi voice, both unfinished.
+- **Files Touched:** `core/hinglish.py`, `core/fast_intents.py`, `core/prompting.py`, `core/prompt.txt`, `core/local_orchestrator.py`, `core/stt.py`, `core/tts.py`, `actions/security_broker.py`, `dashboard/server.py`, `dashboard/static/app.js`, `tests/test_hinglish.py`
+- **Verification:** `python -m pytest -q`: 288 passed, 1 skipped. The right tool is offered for 40 of 40 sample requests, up from 16; the word list was extended after the first run, which got 37.
+- **Decisions / Gotchas:** One Hindi word in an English sentence isn't enough to count as Hinglish, so song titles stay English.
+- **Handoff / Next Step:** See the handoff queue for the speech model and voice.

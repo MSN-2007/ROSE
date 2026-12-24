@@ -242,6 +242,8 @@ function settleStep(ev) {
 function say(text) {
   if (!speakReplies() || !window.speechSynthesis) return;
   const u = new SpeechSynthesisUtterance(text.replace(/```[\s\S]*?```|https?:\/\/\S+|[*_#`]/g, " ").slice(0, 1200));
+  const hindi = /[\u0900-\u097f]/.test(text) || /\b(hai|hain|karo|kiya|nahi|kya|mein|aap|gaya|raha)\b/i.test(text);
+  if (hindi && (u.voice = speechSynthesis.getVoices().find((v) => v.lang.startsWith("hi")) || null)) u.lang = "hi-IN";
   u.onstart = () => setState("speaking");
   u.onend = rest;
   speechSynthesis.speak(u);
@@ -720,6 +722,7 @@ const views = {
         field("Model server", "llm_provider", { options: [["ollama", "Ollama"], ["openai", "LM Studio, Jan or another OpenAI-style server"]], value: s.llm_provider }), field("Server address", "llm_url", { value: s.llm_url }, "A hosted OpenAI-style service works too. Your requests then leave this computer."),
         field("Key for that service", "llm_api_key", { type: "password", autocomplete: "off", placeholder: s.llm_key_set ? "Saved. Leave empty to keep it" : "" }, "Only for hosted services. Not needed for Ollama."),
         h("h2", {}, "Voice"), field("Speaking voice", "tts_engine", { options: [["kokoro", "Kokoro (private)"], ["edgetts", "Microsoft Edge (online)"], ["xtts", "My cloned voice (private)"], ["off", "Off"]], value: s.tts_engine }),
+        field("Languages you speak", "stt_language", { options: [["", "Find out each time"], ["en", "English"], ["hi", "Hindi"], ["en+hi", "English, Hindi and Hinglish"]], value: s.stt_language }),
         field("Speech recognition", "stt_model", { options: [["tiny", "Tiny, fastest"], ["base", "Base"], ["small", "Small"], ["medium", "Medium"], ["large-v3", "Large, most accurate"]], value: s.stt_model }),
         toggle("Wait for a wake phrase", `Only respond after “${s.wake_phrase}”.`, s.wake_word_enabled, null, "wake_word_enabled"),
         h("h2", {}, "Behaviour"), toggle("Learn from me", "Remember corrections and suggest new skills.", s.learning_enabled, null, "learning_enabled"),

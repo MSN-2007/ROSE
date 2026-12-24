@@ -10,6 +10,7 @@ from typing import Any
 
 import numpy as np
 
+MIXED = "en+hi"
 _shared: tuple[tuple[str, str], Any] | None = None
 _lock = threading.Lock()
 
@@ -33,6 +34,7 @@ class WhisperSTT:
     def __init__(self, model_name: str = "base", language: str | None = None):
         self._model = None
         self.error = ""
+        self._mixed = language == MIXED     # English, Hindi or both in one sentence
         self._language = None if (not language or language.strip().lower() == "auto") else language.strip().lower()
         try:
             import os
@@ -56,19 +58,27 @@ class WhisperSTT:
         if self._model is None:
             return ""
         try:
-            segments, _ = self._model.transcribe(
-                audio,
-                language=self._language,
-                beam_size=1,                       # greedy — 2-3x faster
-                best_of=1,
-                condition_on_previous_text=False,  # no hallucinations, faster
-                vad_filter=True,
-                vad_parameters={"min_silence_duration_ms": 300},
-            )
+            segments, info = self._run(audio, None if self._mixed else self._language)
+            if self._mixed and info.language not in ("en", "hi"):
+                # Hinglish is often taken for Urdu, which would come out in Arabic letters, or for a language nobody spoke.
+                odds = dict(info.all_language_probs or [])
+                hindi = sum(odds.get(x, 0.0) for x in ("hi", "ur", "pa", "mr", "ne", "sa"))
+                segments, _ = self._run(audio, "hi" if hindi >= odds.get("en", 0.0) else "en")
             return " ".join(s.text for s in segments).strip()
         except Exception as e:
             print(f"[STT] Transcription error: {e}")
             raise
+
+    def _run(self, audio: np.ndarray, language: str | None) -> tuple[Any, Any]:
+        return self._model.transcribe(
+            audio,
+            language=language,
+            beam_size=1,                       # greedy — 2-3x faster
+            best_of=1,
+            condition_on_previous_text=False,  # no hallucinations, faster
+            vad_filter=True,
+            vad_parameters={"min_silence_duration_ms": 300},
+        )
 
 
 class VoskSTT:

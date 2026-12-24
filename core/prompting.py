@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from core.agent_skills import match_skill, skills_prompt
+from core.hinglish import meaning, reply_rule
 from core.learning import lessons_prompt, reliability_prompt
 from core.tool_declarations import openai_schema
 from memory.config_manager import load_api_keys
@@ -38,7 +39,9 @@ def build_system_prompt(request: str = "") -> str:
         f"[CODE WORKSPACE]\n{workspace()}\n",
         base, format_memory_for_prompt(load_memory()), lessons_prompt(), reliability_prompt(), skills_prompt(),
     ]
-    if request and (skill := match_skill(request)):
+    if rule := reply_rule(request):
+        parts.append(rule)
+    if request and (skill := match_skill(f"{request} {meaning(request)}")):
         parts.append(f"[THIS REQUEST]\nThe skill '{skill}' looks right for it. If you agree, call use_skill with that name first.\n")
     return "\n".join(p for p in parts if p)
 
@@ -91,7 +94,8 @@ def tools_named(names: set[str]) -> list[dict[str, Any]]:
 
 def select_tools(text: str, recent: list[str] | None = None, limit: int = 16) -> list[dict[str, Any]]:
     """The tools most relevant to a request. Forty schemas would swamp a small local model."""
-    words = set(re.findall(r"[a-z]+", " ".join([text, *(recent or [])]).lower()))
+    said = [text, *(recent or [])]
+    words = set(re.findall(r"[a-z]+", " ".join([*said, *map(meaning, said)]).lower()))
     words |= {w[:-1] for w in words if w.endswith("s")}
 
     def score(name: str) -> int:

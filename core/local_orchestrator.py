@@ -25,6 +25,7 @@ from actions.coder import TOOLS as CODE_TOOLS
 from actions.trace_logger import current_run, get_trace_logger
 from core import learning
 from core.fast_intents import match_fast_intent
+from core.hinglish import is_hindi
 from core.llm_client import call_llm_stream, ensure_ollama_running, get_llm_settings
 from core.agent_skills import load_skill, skill_tools, slugify
 from core.prompting import build_system_prompt, select_tools, tools_named
@@ -79,8 +80,9 @@ class Speaker:
     def __init__(self, config: dict[str, Any], on_speaking: Callable[[bool], None]) -> None:
         self._config = config
         self._on_speaking = on_speaking
-        self._queue: queue.Queue[str] = queue.Queue()
+        self._queue: queue.Queue[tuple[str, bool]] = queue.Queue()
         self._player: Any = None
+        self.hindi = False     # the user is speaking Hindi or Hinglish, so one voice reads the whole reply
         self.enabled = str(config.get("tts_engine", "kokoro")).lower() != "off"
         self.speaking = False
         if self.enabled:
@@ -89,7 +91,7 @@ class Speaker:
     def say(self, text: str) -> None:
         clean = re.sub(r"```.*?```|https?://\S+|\[\d+\]|[*_#`>|]", " ", text, flags=re.S).strip()
         if self.enabled and re.search(r"\w", clean):
-            self._queue.put(clean)
+            self._queue.put((clean, self.hindi or is_hindi(clean)))
 
     def stop(self) -> None:
         with self._queue.mutex:
@@ -112,7 +114,7 @@ class Speaker:
                 if sys.platform != "win32":
                     raise RuntimeError("Kokoro is not installed. Run: pip install kokoro, or pick Edge in Settings") from None
                 class _Offline(EdgeTTSEngine):   # Windows has a built-in offline voice
-                    def speak(self, text: str) -> None:
+                    def speak(self, text: str, hindi: bool = False) -> None:
                         import win32com.client
                         win32com.client.Dispatch("SAPI.SpVoice").Speak(text)
                 return TTSPlayer(_Offline())
@@ -120,7 +122,7 @@ class Speaker:
 
     def _run(self) -> None:
         while True:
-            text = self._queue.get()
+            text, hindi = self._queue.get()
             if self._player is None:
                 try:
                     import sounddevice
@@ -133,7 +135,7 @@ class Speaker:
                     return
             self.speaking = True
             self._on_speaking(True)
-            self._player.speak(text)
+            self._player.speak(text, hindi=hindi)
             if self._queue.empty():
                 self.speaking = False
                 self._on_speaking(False)
@@ -265,6 +267,7 @@ class LocalOrchestrator:
 
     def _turn(self, text: str, source: str, speak: bool, steps: list[dict[str, Any]]) -> str:
         """Blocking part of a turn; runs in a worker thread."""
+        self._speaker.hindi = is_hindi(text) if source == "user" else self._speaker.hindi
         if source == "user" and (intent := match_fast_intent(text)):
             return self._instant(text, intent, speak, steps)
 

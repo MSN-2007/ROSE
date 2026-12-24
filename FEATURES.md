@@ -10,6 +10,8 @@ Agents: only build items under "Core roadmap." Items under "Proposed additions" 
 - [x] Local TTS pipeline: Kokoro, and an optional XTTS v2 cloned voice (the model itself has not been run yet) (ref: core/tts.py)
 - [x] Local LLM serving via Ollama, single-node
 - [x] Hybrid keyboard text and voice input (ref: Mark-L)
+- [x] Hindi and Hinglish requests, instant commands and replies, typed (not yet tried with a real language model)
+- [~] Spoken Hinglish: setting and Hindi voice are built, but the default speech model is too weak and the voice is untested
 - [x] Silent auto language detection & adaptation (ref: Mark-L)
 
 ## Phase 2 — System access, RAG, security
