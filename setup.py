@@ -51,9 +51,11 @@ def memory_gb() -> float:
 
 
 def pick_model(ram_gb: float) -> str:
-    """The largest general model that uses tools well and leaves room for everything else."""
-    if ram_gb >= 15:
-        return "qwen3.5:9b"
+    """The model that did best in evals/run.py.
+
+    The 9B is not better with more memory: it picked the right tool less often than the 4B, at times said it had
+    done something it hadn't, and was a third slower on an 8 GB graphics card.
+    """
     return "qwen3.5:4b" if ram_gb >= 7 else "qwen3.5:2b"
 
 
