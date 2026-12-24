@@ -22,15 +22,17 @@ SKILL_META: dict[str, Any] = {
     "name": "messaging_hub",
     "description": (
         "Check status, fetch recent messages, draft previews, and safely send messages "
-        "across Slack, Telegram, and WhatsApp with Tier 2 Security Broker gating."
+        "across Slack, Telegram, WhatsApp, Discord, Matrix, Signal, and Webhook with Tier 2 gating."
     ),
-    "version": "1.0.0",
+    "version": "1.1.0",
     "author": "ROSE",
-    "tags": ["messaging", "slack", "telegram", "whatsapp", "connectors", "headless"],
+    "tags": ["messaging", "slack", "telegram", "whatsapp", "discord", "matrix", "signal", "webhook", "connectors", "headless"],
     "tier": 0,
 }
 
-SUPPORTED_PLATFORMS: tuple[str, ...] = ("slack", "telegram", "whatsapp")
+SUPPORTED_PLATFORMS: tuple[str, ...] = (
+    "slack", "telegram", "whatsapp", "discord", "matrix", "signal", "webhook",
+)
 
 
 def run(

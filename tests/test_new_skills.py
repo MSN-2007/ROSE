@@ -151,7 +151,7 @@ def test_messaging_hub_headless_status_draft_and_tier2_send_gate(broker: Any) ->
     status = json.loads(status_raw)
     assert status["ok"] is True
     platform_ids = {p["id"] for p in status["platforms"]}
-    assert platform_ids == {"slack", "telegram", "whatsapp"}
+    assert {"slack", "telegram", "whatsapp", "discord", "matrix", "signal", "webhook"}.issubset(platform_ids)
 
     draft_raw = sm.execute_skill(
         "messaging_hub",

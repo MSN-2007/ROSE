@@ -142,6 +142,41 @@ def _fetch_obsidian(cfg: dict[str, Any], limit: int) -> list[dict[str, Any]]:
             for n in get_obsidian_connector().list_notes(max_results=limit)]
 
 
+def _fetch_discord(cfg: dict[str, Any], limit: int) -> list[dict[str, Any]]:
+    from connectors.discord_connector import fetch_messages
+    res = fetch_messages(cfg.get("channel_id") or cfg.get("default_channel"), limit=limit)
+    if not res["ok"]:
+        raise RuntimeError(res.get("error") or "Discord refused the request")
+    return [{"title": m["text"][:200], "summary": m["author"], "published": m.get("timestamp", "")}
+            for m in res["messages"]]
+
+
+def _fetch_matrix(cfg: dict[str, Any], limit: int) -> list[dict[str, Any]]:
+    from connectors.matrix_connector import fetch_messages
+    res = fetch_messages(cfg.get("room_id") or cfg.get("default_room"), limit=limit)
+    if not res["ok"]:
+        raise RuntimeError(res.get("error") or "Matrix refused the request")
+    return [{"title": m["text"][:200], "summary": m["sender"], "published": str(m.get("origin_server_ts", ""))}
+            for m in res["messages"]]
+
+
+def _fetch_signal(cfg: dict[str, Any], limit: int) -> list[dict[str, Any]]:
+    from connectors.signal_connector import fetch_messages
+    res = fetch_messages(limit=limit)
+    if not res["ok"]:
+        raise RuntimeError(res.get("error") or "Signal bridge refused the request")
+    return [{"title": m["text"][:200], "summary": m["source"], "published": str(m.get("timestamp", ""))}
+            for m in res["messages"]]
+
+
+def _fetch_webhook(cfg: dict[str, Any], limit: int) -> list[dict[str, Any]]:
+    from connectors.webhook_connector import get_status
+    status = get_status()
+    if not status["ok"]:
+        raise RuntimeError("add a webhook URL in Connectors or ROSE_WEBHOOK_URL")
+    return [{"title": "Webhook endpoint ready for Tier-2 gated triggers", "summary": "", "published": ""}]
+
+
 def _fetch_home(cfg: dict[str, Any], limit: int) -> list[dict[str, Any]]:
     from actions.smart_home import list_entities
     return [{"title": e["name"], "summary": e["state"], "published": e["entity"]} for e in list_entities()[:limit]]
@@ -175,6 +210,25 @@ class ConnectorManager:
          "fields": [_field("bridge_url", "Local bridge address", required=False),
                     _field("access_token", "Cloud API access token", True, required=False),
                     _field("phone_number_id", "Cloud API phone number ID", required=False)]},
+        {"id": "discord", "name": "Discord", "category": "Chat",
+         "description": "Read channel messages and send Tier-2 gated replies via Bot Token or Webhook.",
+         "fields": [_field("bot_token", "Bot token", True, required=False),
+                    _field("channel_id", "Default channel ID", required=False),
+                    _field("webhook_url", "Webhook URL", True, required=False)]},
+        {"id": "matrix", "name": "Matrix", "category": "Chat",
+         "description": "Self-hosted/federated Matrix rooms (Element, Synapse, Conduit).",
+         "fields": [_field("homeserver", "Homeserver URL", hint="For example https://matrix.org"),
+                    _field("access_token", "Access token", True),
+                    _field("room_id", "Default room ID", required=False)]},
+        {"id": "signal", "name": "Signal", "category": "Chat",
+         "description": "Local-first Signal messaging via signal-cli-rest-api bridge.",
+         "fields": [_field("api_url", "Bridge URL", hint="For example http://localhost:8080"),
+                    _field("sender_number", "Sender phone number"),
+                    _field("default_recipient", "Default recipient", required=False)]},
+        {"id": "webhook", "name": "Webhook (n8n / Automation)", "category": "Automation",
+         "description": "OpenClaw-style outbound JSON triggers for n8n, Zapier, Make, or local APIs.",
+         "fields": [_field("url", "Webhook URL"),
+                    _field("secret", "Shared secret header", True, required=False)]},
         {"id": "obsidian", "name": "Obsidian", "category": "Notes",
          "description": "Search and write notes in your local vault.",
          "fields": [_field("vault_path", "Vault folder", hint="Full path on this computer")]},
@@ -185,7 +239,9 @@ class ConnectorManager:
     ]
     _FETCHERS: dict[str, Callable[[dict[str, Any], int], list[dict[str, Any]]]] = {
         "rss": _fetch_rss, "gmail": _fetch_gmail, "gcalendar": _fetch_calendar, "notion": _fetch_notion,
-        "slack": _fetch_slack, "telegram": _fetch_telegram, "whatsapp": _fetch_whatsapp, "obsidian": _fetch_obsidian, "home_assistant": _fetch_home,
+        "slack": _fetch_slack, "telegram": _fetch_telegram, "whatsapp": _fetch_whatsapp,
+        "discord": _fetch_discord, "matrix": _fetch_matrix, "signal": _fetch_signal, "webhook": _fetch_webhook,
+        "obsidian": _fetch_obsidian, "home_assistant": _fetch_home,
     }
 
     @classmethod
@@ -253,9 +309,25 @@ class ConnectorManager:
             return {"ok": False, "error": f"{self._spec(connector_id)['name']}: {e}"}
 
     def send_message(self, connector_id: str, target: str | None, text: str, dry_run: bool = True) -> dict[str, Any]:
-        """Send through Slack, Telegram or WhatsApp. Tier 2: each connector asks the security broker itself."""
-        from connectors import slack_connector, telegram_connector, whatsapp_connector
-        senders = {"slack": slack_connector, "telegram": telegram_connector, "whatsapp": whatsapp_connector}
+        """Send through Slack, Telegram, WhatsApp, Discord, Matrix, Signal or Webhook (Tier 2 broker-gated)."""
+        from connectors import (
+            discord_connector,
+            matrix_connector,
+            signal_connector,
+            slack_connector,
+            telegram_connector,
+            webhook_connector,
+            whatsapp_connector,
+        )
+        senders = {
+            "slack": slack_connector,
+            "telegram": telegram_connector,
+            "whatsapp": whatsapp_connector,
+            "discord": discord_connector,
+            "matrix": matrix_connector,
+            "signal": signal_connector,
+            "webhook": webhook_connector,
+        }
         module = senders.get(connector_id.strip().lower())
         if not module:
             return {"ok": False, "error": f"Connector '{connector_id}' does not support send_message."}
@@ -297,11 +369,30 @@ def send_connector_message(parameters: dict, player=None) -> str:
     if not platform or not text:
         return "Provide both platform (slack | telegram | whatsapp) and text."
 
-    from connectors import slack_connector, telegram_connector, whatsapp_connector
-    senders = {"slack": slack_connector, "telegram": telegram_connector, "whatsapp": whatsapp_connector}
+    from connectors import (
+        discord_connector,
+        matrix_connector,
+        signal_connector,
+        slack_connector,
+        telegram_connector,
+        webhook_connector,
+        whatsapp_connector,
+    )
+    senders = {
+        "slack": slack_connector,
+        "telegram": telegram_connector,
+        "whatsapp": whatsapp_connector,
+        "discord": discord_connector,
+        "matrix": matrix_connector,
+        "signal": signal_connector,
+        "webhook": webhook_connector,
+    }
     module = senders.get(platform)
     if not module:
-        return f"Unsupported messaging connector '{platform}'. Use: slack, telegram, whatsapp."
+        return (
+            f"Unsupported messaging connector '{platform}'. "
+            "Use: slack, telegram, whatsapp, discord, matrix, signal, webhook."
+        )
 
     res = module._deliver_message(target, text)
     if res.get("ok"):

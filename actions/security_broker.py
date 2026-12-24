@@ -155,6 +155,10 @@ class SecurityBroker:
         "slack_send":             2,   # external Slack message
         "telegram_send":          2,   # external Telegram message
         "whatsapp_send":          2,   # external WhatsApp message
+        "discord_send":           2,   # external Discord message
+        "matrix_send":            2,   # external Matrix message
+        "signal_send":            2,   # external Signal message
+        "webhook_send":           2,   # external/automation webhook trigger
 
         # ── TIER 3: Critical / irreversible / external consequences ──────────
         "purchase_item":          3,

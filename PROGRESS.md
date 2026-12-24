@@ -491,3 +491,22 @@
 - The guard against hidden instructions lives in the dispatcher and doesn't depend on the model.
 **Open questions / blockers:** Five modules are written but unused.
 **Next recommended task:** Try ROSE with a real language model on a real computer.
+
+---
+
+## Session 18 — 2026-12-24 — Antigravity
+
+**Worked on:**
+1. **Obsidian Vault Auto-Setup**: Executed `obsidian_search` `setup`, which auto-detected and linked the active vault at `C:\work` (500+ notes).
+2. **Hermes / OpenClaw-Inspired Connectors** (`connectors/discord_connector.py`, `connectors/matrix_connector.py`, `connectors/signal_connector.py`, `connectors/webhook_connector.py`): Pure stdlib connectors supporting Bot/Webhook/Bridge/Client-Server APIs with Tier 0 read/status, Tier 1 draft, and Tier 2 Security Broker-gated send (`dry_run=True` default).
+3. **Wiring & Tests**: Registered all 4 in `ConnectorManager`, `SecurityBroker` (`discord_send`, `matrix_send`, `signal_send`, `webhook_send` at Tier 2), `core/tool_declarations.py`, `core/prompting.py`, and `skills/catalog/messaging_hub.py` (now 7 platforms). Added `tests/test_hermes_openclaw_connectors.py` and updated `tests/test_new_skills.py`.
+
+**Status change:**
+- Obsidian vault auto-setup executed: `[x]`
+- Hermes/OpenClaw-inspired connectors (Discord, Matrix, Signal, Webhook): `[ ] -> [x]`
+
+**Tests:** `tests/test_new_skills.py` + `tests/test_hermes_openclaw_connectors.py` — **14 passed, 1 warning in 11.73s**.
+**Decisions/assumptions made:**
+- Used Python stdlib `urllib.request` with zero new dependencies; secrets stay in env vars or git-ignored `config/api_keys.json`.
+**Open questions / blockers:** none
+**Next recommended task:** Try ROSE with a real local Ollama model on a real computer.

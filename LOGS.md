@@ -205,3 +205,13 @@ Copy and append this template under **Agent Activity Log** (newest entries at th
 - **Verification:** `python run_tests.py`, and the same suite on GitHub's Windows, macOS and Linux machines.
 - **Decisions / Gotchas:** Also fixed: apps known by name never opened on macOS, and YouTube links were cut at "&" on Windows. Buttons the user presses pass `by_user=True` and skip the outside-text check, not the tiers.
 - **Handoff / Next Step:** `core/capability_router.py`, `core/installer.py`, `core/rose_personality.py`, `actions/presence_detector.py` and `actions/compute_scheduler.py` are not used by the app. Connect or remove them.
+
+### [2026-12-24 20:24] — Antigravity — Obsidian Auto-Setup & Hermes/OpenClaw Connectors
+- **Branch / Commit:** `main` (working tree)
+- **Scope:** Ran Obsidian vault auto-setup (detected active vault at `C:\work`, 500+ notes) and added 4 Hermes/OpenClaw-inspired connectors (`discord_connector.py`, `matrix_connector.py`, `signal_connector.py`, `webhook_connector.py`), wired into `ConnectorManager`, `SecurityBroker` (Tier 2 send gating), `core/tool_declarations.py`, `core/prompting.py`, and `skills/catalog/messaging_hub.py` (now 7 platforms). Added isolated tests in `tests/test_hermes_openclaw_connectors.py`.
+- **Files Touched:** `connectors/discord_connector.py`, `connectors/matrix_connector.py`, `connectors/signal_connector.py`, `connectors/webhook_connector.py`, `connectors/connector_manager.py`, `actions/security_broker.py`, `core/tool_declarations.py`, `core/prompting.py`, `skills/catalog/messaging_hub.py`, `tests/test_hermes_openclaw_connectors.py`, `tests/test_new_skills.py`, `LOGS.md`, `PROGRESS.md`
+- **Verification:** `.\.venv\Scripts\python.exe -m pytest tests/test_new_skills.py tests/test_hermes_openclaw_connectors.py -q` — **14 passed, 1 warning in 11.73s** (plus 65/66 in the earlier targeted run before updating the 3-platform assertion in `test_new_skills.py`).
+- **Decisions / Gotchas:**
+  - All 4 connectors follow the single-gate pattern (`_deliver_message()` called by `ToolDispatcher` only after Tier 2 broker approval; standalone `send_message()` defaults to `dry_run=True` and gates through `SecurityBroker`).
+  - Zero new external dependencies — pure Python stdlib `urllib.request`.
+- **Handoff / Next Step:** Committed & pushed cleanly to `main` (rebased onto `f07f3e4`).

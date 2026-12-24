@@ -831,7 +831,7 @@ TOOL_DECLARATIONS = [
             "properties": {
                 "source": {
                     "type": "STRING",
-                    "description": "gmail | calendar | notion | slack | telegram | whatsapp | rss | obsidian | home_assistant"
+                    "description": "gmail | calendar | notion | slack | telegram | whatsapp | discord | matrix | signal | webhook | rss | obsidian | home_assistant"
                 },
                 "limit": {
                     "type": "INTEGER",
@@ -851,7 +851,7 @@ TOOL_DECLARATIONS = [
             "properties": {
                 "platform": {
                     "type": "STRING",
-                    "description": "slack | telegram | whatsapp"
+                    "description": "slack | telegram | whatsapp | discord | matrix | signal | webhook"
                 },
                 "target": {
                     "type": "STRING",
