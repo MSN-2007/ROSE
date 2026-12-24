@@ -218,3 +218,23 @@
 - Platform layer isolated under `rose_platform/` to avoid shadowing Python's standard library `platform` module.
 **Next recommended task:** Porcupine / openWakeWord always-on background wake listener for hands-free local triggering.
 
+
+---
+
+## Session 5 — 2026-12-24 — Antigravity
+
+**Worked on:** Multi-agent collaboration & governance infrastructure so multiple AI agents can work on Project ROSE concurrently without collisions.
+**Status change:** Multi-agent coordination framework (`AGENTS.md`, `LOGS.md`, `CLAUDE.md`, `readme.md`): `[ ] -> [x]`.
+**Files touched:**
+- `AGENTS.md`
+- `LOGS.md`
+- `CLAUDE.md`
+- `readme.md`
+- `PROGRESS.md`
+**Tests:** n/a (documentation and multi-agent workflow governance only).
+**Decisions/assumptions made:**
+- Created `LOGS.md` as the live operational coordination board (Active Agent Locks, Handoff Queue, and fine-grained chronological Agent Activity Log) while keeping `PROGRESS.md` for higher-level session summaries.
+- Standardized branch isolation (`agent/<agent-name>/<short-topic>` or `git worktree`) and hot-file locking rules (`main.py`, `ui.py`, `actions/security_broker.py`, `dashboard/`, `run_tests.py`) in `AGENTS.md`.
+- Updated `AGENTS.md` test commands to include `python run_tests.py` and `python test_all.py` alongside `pytest`.
+**Open questions / blockers:** none
+**Next recommended task:** Porcupine / openWakeWord always-on background wake listener for hands-free local triggering.

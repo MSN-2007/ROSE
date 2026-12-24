@@ -137,6 +137,28 @@ Open your browser at **[http://localhost:8000](http://localhost:8000)** to view 
 
 ---
 
+## 🤝 Multi-Agent Development & Collaboration
+
+Project ROSE is structured so **multiple AI agents** (Antigravity, Claude Code, Codex, Aider, OpenCode, Cursor, etc.) and human developers can work on the codebase concurrently without conflicts or regressions.
+
+### Agent Governance Files
+| File | Purpose |
+|---|---|
+| **`AGENTS.md`** | Primary handbook: pre-flight checklist, multi-agent concurrency protocol, hot-file rules, tech stack, and test commands. |
+| **`LOGS.md`** | Live coordination board: **Active Agent Locks**, **Handoff Queue**, and chronological agent activity log. |
+| **`PROGRESS.md`** | Milestone session history (Sessions 0–5+) summarizing completed features and architectural decisions. |
+| **`STANDARDS.md`** | Coding conventions, Tier 0–3 security broker mandates, testing requirements, and commit formatting. |
+| **`CLAUDE.md`** | Quick-start entrypoint for Claude Code and compatible agents pointing to all governance docs. |
+| **`FEATURES.md` & `GAP_ANALYSIS.md`** | Feature roadmap, completion status, and unbuilt backlog. |
+
+### Concurrent Agent Workflow
+1. **Check In**: Read `AGENTS.md`, `STANDARDS.md`, and `LOGS.md` to inspect active locks and open handoffs.
+2. **Claim & Isolate**: Claim your target modules in `LOGS.md` (**Active Agent Locks**) and work on a dedicated branch (`agent/<agent-name>/<short-topic>`) or `git worktree`.
+3. **Build Safely**: Honor the Security Broker (`actions/security_broker.py`) for all Tier 2/3 actions and prefer modular additions over large edits to hot files (`main.py`, `ui.py`, `run_tests.py`).
+4. **Verify & Log**: Run `python run_tests.py`, release your lock in `LOGS.md`, append a log entry (plus any handoff notes), and record a session summary in `PROGRESS.md`.
+
+---
+
 ## 🧪 Verified Subsystems (21/21)
 
 | # | Subsystem | Verification Scope | Status |
@@ -169,6 +191,14 @@ Open your browser at **[http://localhost:8000](http://localhost:8000)** to view 
 
 ```text
 ROSE/
+├── AGENTS.md                 # Multi-agent rules, concurrency protocol & tech stack
+├── LOGS.md                   # Live agent locks, handoff queue & activity log
+├── PROGRESS.md               # Milestone session history log
+├── STANDARDS.md              # Coding standards & Tier 0-3 security broker rules
+├── CLAUDE.md                 # Agent entrypoint referencing governance docs
+├── FEATURES.md               # Roadmap & subsystem completion tracker
+├── VISION.md                 # Project philosophy & architectural vision
+├── GAP_ANALYSIS.md           # Reference comparison & unbuilt backlog
 ├── main.py                   # Main entrypoint & WebSocket session router
 ├── run_tests.py              # 21-subsystem full verification test suite
 ├── test_all.py               # Detailed subsystem test runner
