@@ -439,7 +439,9 @@ def desktop_control(
 
         elif action == "wallpaper_url":
             url = params.get("url", "")
-            return set_wallpaper_from_url(url) if url else "No URL provided."
+            if not url.lower().startswith(("http://", "https://")):
+                return "Give the web address of an image."
+            return set_wallpaper_from_url(url)
 
         elif action == "current_wallpaper":
             return get_current_wallpaper()

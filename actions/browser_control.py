@@ -5,6 +5,7 @@ import asyncio
 import concurrent.futures
 import os
 import platform
+from urllib.parse import quote_plus
 import shutil
 import subprocess
 import threading
@@ -31,6 +32,8 @@ def _normalize_url(url: str) -> str:
     if not url:
         return "about:blank"
     if "://" in url:
+        if not url.lower().startswith(("http://", "https://")):
+            raise ValueError("Only web addresses can be opened in the browser.")   # not files or app links
         return url
     # No dot at all → assume .com  (e.g. "instagram" → "instagram.com")
     if "." not in url:
@@ -983,11 +986,14 @@ def browser_control(
         if action == "search":
             base    = _SEARCH_ENGINES.get(params.get("engine", "google").lower(),
                                           _SEARCH_ENGINES["google"])
-            nav_url = base + params.get("query", "").replace(" ", "+")
+            nav_url = base + quote_plus(params.get("query", ""))
         else:
             nav_url = params.get("url", "").strip()
 
-        result = _open_native(nav_url, browser)
+        try:
+            result = _open_native(nav_url, browser)
+        except ValueError as e:
+            return str(e)
         if result.startswith("Opened") and nav_url:
             _registry.note_native_url(_normalize_url(nav_url))
         _log(player, result)

@@ -129,6 +129,7 @@ class RoseApp:
                 await asyncio.to_thread(self._broker.answer_pending, decision, "user_reply")
                 return   # the broker listener announces the outcome
         if self.session:
+            (self._dispatcher.outside.add if source == "system" else self._dispatcher.outside.heard)(text)
             await self.session.send_client_content(turns={"parts": [{"text": text}]}, turn_complete=True)
             if source == "user":
                 self.ui.write_log(f"You: {text}")
@@ -375,6 +376,7 @@ class RoseApp:
                             txt = _clean_transcript(sc.input_transcription.text)
                             if txt:
                                 in_buf.append(txt)
+                                self._dispatcher.outside.heard(txt)
                                 self._last_user_speech = time.monotonic()
 
                         if sc.turn_complete:

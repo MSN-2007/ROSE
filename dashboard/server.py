@@ -214,9 +214,9 @@ class DashboardServer:
             return data
 
         async def tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
-            """Run a tool like the model would: same tiers, same approvals."""
+            """Run a tool for a button the user pressed: same tiers, same approvals as for the model."""
             def call() -> tuple[str, str]:
-                return dispatcher.run(name, args), dispatcher.last_status
+                return dispatcher.run(name, args, by_user=True), dispatcher.last_status
             message, status = await asyncio.to_thread(call)
             if status == "pending":
                 message = "Waiting for your approval."
