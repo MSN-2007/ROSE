@@ -6,7 +6,7 @@ Shared by the Gemini and local engines so ROSE behaves the same in both.
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -46,9 +46,37 @@ def build_system_prompt(personal: bool = True) -> str:
     return "\n".join(p for p in parts if p)
 
 
+_MONTH = r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)(?:uary|ruary|ch|il|e|y|ust|t|tember|ober|ember)?"
+_DAY = r"(\d{1,2})(?:st|nd|rd|th)?"
+
+
+def _dates(request: str, today: date) -> list[str]:
+    """The exact date of a day the user names. Small models count badly and put "5 January" in the year that is ending.
+
+    Only said when a day is named: a note about dates in every message made the 4B set reminders in emotional chats.
+    """
+    low, found = request.lower(), []
+    if re.search(r"\b(tomorrow|kal)\b", low):
+        found.append(f"Tomorrow is {today + timedelta(days=1)}.")
+    named = [(d, m) for d, m in re.findall(rf"\b{_DAY}\s+(?:of\s+)?{_MONTH}\b(?!,?\s+\d{{4}})", low)]
+    named += [(d, m) for m, d in re.findall(rf"\b{_MONTH}\s+{_DAY}\b(?!,?\s+\d{{4}})", low)]
+    for day, month in dict.fromkeys(named):
+        number = "jan feb mar apr may jun jul aug sep oct nov dec".split().index(month) + 1
+        for year in (today.year, today.year + 1):
+            try:
+                when = date(year, number, int(day))
+            except ValueError:   # 31 April, or 29 February in most years
+                continue
+            if when >= today:
+                found.append(f"The next {day} {when:%B} is {when}.")
+                break
+    return found
+
+
 def turn_context(request: str = "") -> str:
     """What changes per request: the time, the reply language and a skill that fits. Goes in front of the message."""
-    parts = [f"It is {datetime.now().astimezone():%A, %d %B %Y, %H:%M (UTC%z)}."]
+    now = datetime.now().astimezone()
+    parts = [f"It is {now:%A, %d %B %Y, %H:%M (UTC%z)}.", *_dates(request, now.date())]
     if rule := reply_rule(request):
         parts.append(rule.strip())
     if request and (skill := match_skill(f"{request} {meaning(request)}")):
