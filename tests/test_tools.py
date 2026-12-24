@@ -183,3 +183,10 @@ def test_telemetry_starts_at_zero():
     t = get_model_telemetry()
     s = t.get_telemetry_summary()
     assert s["context"]["current"] == 0 and s["context"]["breakdown"] == {} and s["model_usage"]["total_requests"] == 0
+
+
+def test_approval_text_says_what_will_happen(dispatcher):
+    assert dispatcher._describe("file_controller", {"action": "delete", "path": "/tmp/a.txt"}) == "Delete /tmp/a.txt"
+    assert dispatcher._describe("send_message", {"receiver": "Sam", "message_text": "Hi", "platform": "WhatsApp"}) == \
+        "Send Sam a message: Hi (platform: WhatsApp)"
+    assert "secret-value" not in dispatcher._describe("mcp_tool", {"server": "s", "tool": "t", "token": "secret-value"})

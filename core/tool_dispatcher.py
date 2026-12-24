@@ -99,9 +99,28 @@ class ToolDispatcher:
 
     @staticmethod
     def _describe(name: str, args: dict[str, Any]) -> str:
+        """What the user is asked to approve, in plain words. Every argument stays visible."""
         from actions.security_broker import redact
-        shown = ", ".join(f"{k}={str(v)[:80]}" for k, v in redact(args).items() if v not in ("", None))
-        return f"{name.replace('_', ' ')}" + (f" ({shown})" if shown else "")
+        args = {k: str(v)[:200] for k, v in redact(args).items() if v not in ("", None)}
+        lead = ""
+        if name == "file_controller" and args.get("action"):
+            target = "/".join(x for x in (args.pop("path", "").rstrip("/"), args.pop("name", "")) if x)
+            lead = f"{args.pop('action').replace('_', ' ')} {target}"
+        elif name == "send_message":
+            lead = f"send {args.pop('receiver', 'someone')} a message: {args.pop('message_text', '')}"
+        elif name == "smart_home" and args.get("entity"):
+            lead = f"{args.pop('action', 'change')} {args.pop('entity')}"
+        elif name == "shopping_cart":
+            lead = f"{args.pop('action', '')} shopping cart"
+        elif name == "mcp_tool":
+            lead = f"use {args.pop('tool', '?')} on tool server {args.pop('server', '?')}"
+        elif name == "mcp_add_server":
+            lead = f"add tool server {args.pop('name', '?')}, which runs: {args.pop('command', '?')}"
+        elif name == "dev_agent":
+            lead = f"write and run code: {args.pop('description', '')}"
+        lead = (lead or name.replace("_", " ")).strip()
+        shown = ", ".join(f"{k.replace('_', ' ')}: {v}" for k, v in args.items())
+        return lead[0].upper() + lead[1:] + (f" ({shown})" if shown else "")
 
     @staticmethod
     def _resolve_device(args: dict[str, Any]) -> None:

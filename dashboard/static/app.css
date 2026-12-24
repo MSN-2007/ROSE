@@ -118,5 +118,7 @@ table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:.5rem .8
   body{height:100dvh}
   #view{padding-top:1.4rem}
   .list>li{flex-wrap:wrap}
+  .composer{flex-wrap:wrap}.composer textarea{order:-1;flex-basis:100%}.composer .plain{margin-right:auto}
   h1{font-size:1.65rem}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+::placeholder{color:var(--quiet);opacity:1}

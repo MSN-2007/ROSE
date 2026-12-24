@@ -347,7 +347,11 @@ const views = {
 
   automations: { name: "Automations", async draw() {
     const [t, m] = await Promise.all([api("/api/scheduler/tasks"), api("/api/monitors")]);
-    const plain = (x) => x.schedule_type === "cron" ? `Schedule ${x.schedule_value}` : x.schedule_type === "once" ? "Once" : `Every ${x.schedule_value >= 3600 ? `${+(x.schedule_value / 3600).toFixed(1)} hours` : `${+(x.schedule_value / 60).toFixed(1)} minutes`}`;
+    const cron = (v) => {
+      const m = v.match(/^(\d+) (\d+) \* \* (\S+)$/), day = m && DAYS.find(([d]) => d === m[3]);
+      return day ? `${day[1]} at ${m[2].padStart(2, "0")}:${m[1].padStart(2, "0")}` : `Schedule ${v}`;
+    };
+    const plain = (x) => x.schedule_type === "cron" ? cron(x.schedule_value) : x.schedule_type === "once" ? "Once" : `Every ${x.schedule_value >= 3600 ? `${+(x.schedule_value / 3600).toFixed(1)} hours` : `${+(x.schedule_value / 60).toFixed(1)} minutes`}`;
     const DAYS = [["*", "Every day"], ["1-5", "Weekdays"], ["0,6", "Weekends"], ...["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"].map((d, i) => [String(i), `Every ${d}`]), ["once", "Only once"]];
     return page("Automations", "Things ROSE does on its own while it is running. Steps that need approval still wait for you.",
       block("Scheduled", rows(t.tasks, (x) => li(x.prompt, plain(x) + (x.enabled && x.next_run ? `. Next: ${when(x.next_run * 1000)}` : ". Off"),
