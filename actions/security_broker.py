@@ -15,13 +15,28 @@ import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
+import re
 from typing import Any, Callable
+
+from memory.config_manager import write_json_atomic
 
 logger = logging.getLogger(__name__)
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 LOG_FILE = BASE_DIR / "memory" / "security_audit.json"
 _lock = threading.RLock()
+
+PENDING_TTL_SEC = 900   # an approval nobody answers expires instead of lingering
+_SECRET_KEY = re.compile(r"pass(word)?|secret|token|api_?key|otp|cvv|card_?number|pin$", re.I)
+
+
+def redact(value: Any) -> Any:
+    """Copy of `value` with credential-looking fields masked, for logs and previews."""
+    if isinstance(value, dict):
+        return {k: "•••" if _SECRET_KEY.search(str(k)) and v else redact(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [redact(v) for v in value]
+    return value
 
 
 @dataclass
@@ -31,7 +46,7 @@ class ActionLogEntry:
     tier: int  # 0, 1, 2, 3
     description: str
     parameters: dict[str, Any]
-    status: str  # "executed" | "pending" | "approved" | "rejected" | "staged"
+    status: str  # "executed" | "pending" | "approved" | "failed" | "rejected" | "expired" | "dry_run"
     timestamp: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     confirmed_by: str | None = None
     preview: dict[str, Any] | None = None  # Interactive Preview payload for Web HUD
@@ -54,7 +69,6 @@ class SecurityBroker:
         "read_file":              0,
         "system_status":          0,
         "get_system_status":      0,
-        "list_skills":            0,
         "weather_action":         0,
         "weather_report":         0,
         "web_search":             0,
@@ -63,6 +77,13 @@ class SecurityBroker:
         "flight_finder":          0,
         "file_processor":         0,   # read/analyse only
         "manage_monitor":         0,   # list only
+        "list_skills":            0,
+        "deep_research":          0,
+        "knowledge_search":       0,
+        "ocr":                    0,
+        "daily_briefing":         0,
+        "read_connector":         0,
+        "check_presence":         0,
         # Skills (all read-only)
         "calculator":             0,
         "unit_converter":         0,
@@ -78,6 +99,9 @@ class SecurityBroker:
         # ── TIER 1: Reversible writes ────────────────────────────────────────
         "create_file":            1,
         "save_memory":            1,
+        "forget_memory":          1,
+        "knowledge_index":        1,
+        "generate_image":         1,
         "reminder":               1,
         "schedule_task":          1,
         "open_app":               1,
@@ -91,6 +115,10 @@ class SecurityBroker:
 
         # ── TIER 2: System changes — confirmation required ────────────────────
         "delete_file":            2,
+        "install_skill":          2,   # third-party code
+        "learn_skill":            2,   # generated code
+        "mcp_tool":               2,   # arbitrary external tool
+        "mcp_add_server":         2,   # registers a command to run
         "run_shell":              2,
         "system_power":           2,
         "execute_script":         2,
@@ -115,21 +143,69 @@ class SecurityBroker:
         "delete_permanent":       3,   # bypass trash, permanent delete
     }
 
-    # ── Tier-2/3 actions within multi-action tools ───────────────────────────
-    # Used by get_tier() to inspect action parameters for finer-grained control
-    _COMPUTER_SETTINGS_TIER2 = {
-        "restart", "shutdown", "toggle_wifi", "lock_screen",
-    }
-    _FILE_CONTROLLER_TIER2 = {
-        "delete", "move", "copy", "organize_desktop",
-    }
-    _BROWSER_TIER2 = {
-        "fill_form", "type", "smart_type", "click", "smart_click",
-    }
+    # ── Per-action rules for multi-action tools ──────────────────────────────
+    # Anything not listed as safe falls through to the tool's TOOL_TIERS entry.
+    _SETTINGS_POWER = re.compile(
+        r"shut ?down|power ?off|turn off (the |my )?(computer|pc|machine|laptop)|restart|reboot|"
+        r"wi-?fi|bluetooth|airplane|lock|sleep|hibernate|log ?(off|out)|sign ?out", re.I)
+    _SETTINGS_INPUT = re.compile(
+        r"^(type|write|press|enter|paste|cut|undo|redo|save|select all|open run)\b", re.I)
+    _BROWSER_TIER2 = {"fill_form", "type", "smart_type", "click", "smart_click", "press"}
+    _CONTROL_READ  = {"screenshot", "wait", "screen_find", "copy", "random_data", "user_data"}
+    _CONTROL_LIGHT = {"scroll", "move", "focus_window"}
+    _HOME_READ     = {"", "list", "state", "status"}
+    _HOME_SAFE_DOMAINS = {"light", "switch", "fan", "scene", "media_player", "climate",
+                          "input_boolean", "humidifier"}
 
     def __init__(self) -> None:
         LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
         self._pending_approvals: dict[str, ActionLogEntry] = {}
+        self._executors: dict[str, Callable[[], Any]] = {}
+        self._listeners: list[Callable[[str, dict[str, Any], Any], None]] = []
+
+    # ── Events ───────────────────────────────────────────────────────────────
+
+    def add_listener(self, fn: Callable[[str, dict[str, Any], Any], None]) -> None:
+        """fn(event, entry, result); event is pending|executed|failed|rejected|expired."""
+        if fn not in self._listeners:
+            self._listeners.append(fn)
+
+    def remove_listener(self, fn: Callable[[str, dict[str, Any], Any], None]) -> None:
+        if fn in self._listeners:
+            self._listeners.remove(fn)
+
+    def _emit(self, event: str, entry: ActionLogEntry, result: Any = None) -> None:
+        for fn in list(self._listeners):
+            try:
+                fn(event, entry.to_dict(), result)
+            except Exception as e:
+                logger.error(f"Security broker listener failed: {e}")
+
+    def _add_pending(self, entry: ActionLogEntry, execute_fn: Callable[[], Any] | None) -> None:
+        self._expire_stale()
+        with _lock:
+            self._pending_approvals[entry.id] = entry
+            if execute_fn is not None:
+                self._executors[entry.id] = execute_fn
+        self._append_log(entry)
+        self._emit("pending", entry)
+
+    def _take(self, action_id: str) -> tuple[ActionLogEntry | None, Callable[[], Any] | None]:
+        """Remove a pending action exactly once, so two clicks cannot run it twice."""
+        with _lock:
+            return self._pending_approvals.pop(action_id, None), self._executors.pop(action_id, None)
+
+    def _expire_stale(self) -> None:
+        now = datetime.now(timezone.utc)
+        with _lock:
+            stale = [e.id for e in self._pending_approvals.values()
+                     if (now - datetime.fromisoformat(e.timestamp)).total_seconds() > PENDING_TTL_SEC]
+        for action_id in stale:
+            entry, _ = self._take(action_id)
+            if entry:
+                entry.status = "expired"
+                self._append_log(entry)
+                self._emit("expired", entry)
 
     def _load_log(self) -> list[dict[str, Any]]:
         with _lock:
@@ -143,17 +219,17 @@ class SecurityBroker:
     def _append_log(self, entry: ActionLogEntry) -> None:
         with _lock:
             entries = self._load_log()
-            entries.append(entry.to_dict())
-            if len(entries) > 500:
-                entries = entries[-500:]
-            LOG_FILE.write_text(json.dumps(entries, indent=2, ensure_ascii=False), encoding="utf-8")
+            entries.append({**redact(entry.to_dict()), "logged_at": datetime.now(timezone.utc).isoformat()})
+            write_json_atomic(LOG_FILE, entries[-500:], private=True)
 
     def get_audit_log(self, limit: int = 50) -> list[dict[str, Any]]:
         entries = self._load_log()
         return entries[-limit:]
 
     def get_pending_approvals(self) -> list[dict[str, Any]]:
-        return [entry.to_dict() for entry in self._pending_approvals.values()]
+        self._expire_stale()
+        with _lock:
+            return [redact(entry.to_dict()) for entry in self._pending_approvals.values()]
 
     def get_tier(self, tool_name: str, parameters: dict[str, Any] | None = None) -> int:
         """
@@ -164,31 +240,85 @@ class SecurityBroker:
         action = str(params.get("action", "")).lower().strip()
 
         if tool_name == "computer_settings":
-            if action in self._COMPUTER_SETTINGS_TIER2:
+            # The action may arrive as free text in `description`, so both are checked.
+            verb = action.replace("_", " ").replace("-", " ")
+            desc = str(params.get("description", "")).strip()
+            if self._SETTINGS_POWER.search(verb) or self._SETTINGS_POWER.search(desc):
                 return 2
-            return self.TOOL_TIERS.get("computer_settings", 1)
-
-        if tool_name == "file_controller":
-            if action in self._FILE_CONTROLLER_TIER2:
-                return 2
-            return 1   # create, read, list, find → Tier 1
-
-        if tool_name == "browser_control":
-            if action in self._BROWSER_TIER2:
+            if self._SETTINGS_INPUT.search(verb) or (not verb and self._SETTINGS_INPUT.search(desc)):
                 return 2
             return 1
 
+        if tool_name == "file_controller":
+            return self._file_tier(action, params)
+
+        if tool_name == "file_processor":
+            return 2 if action in ("run", "test") else 1
+
+        if tool_name == "desktop_control":
+            if action in ("list", "stats", "current_wallpaper"):
+                return 0
+            if action in ("wallpaper", "wallpaper_url") and not params.get("task"):
+                return 1
+            return 2   # organise/clean move files; `task` runs generated code
+
+        if tool_name == "browser_control":
+            return 2 if action in self._BROWSER_TIER2 else 1
+
+        if tool_name == "computer_control":
+            if action in self._CONTROL_READ:
+                return 0
+            return 1 if action in self._CONTROL_LIGHT else 2
+
+        if tool_name == "code_helper":
+            return 0 if action == "explain" else 2
+
+        if tool_name == "game_updater":
+            return 0 if action in ("list", "download_status", "schedule_status") else 2
+
         if tool_name == "manage_monitor":
-            if action in ("add", "remove"):
-                return 2
-            return 0   # list → Tier 0
+            return 1 if action in ("add", "remove") else 0
+
+        if tool_name == "schedule_task":
+            return 0 if action == "list" else 1
+
+        if tool_name == "obsidian":
+            return 0 if action in ("search", "read", "list", "") else 1
+
+        if tool_name == "smart_home":
+            if action in self._HOME_READ:
+                return 0
+            domain = str(params.get("entity", "")).split(".")[0].lower()
+            return 1 if domain in self._HOME_SAFE_DOMAINS else 2   # locks, covers, alarms, unknown
+
+        if tool_name == "shopping_cart":
+            return 3 if action == "checkout" else 1
+
+        if tool_name == "run_skill":
+            from skills.manager import get_skill_tier
+            return get_skill_tier(str(params.get("skill", "")), params.get("arguments"))
 
         if tool_name == "github_manager":
-            if action in ("create_pr", "commit", "push", "delete"):
-                return 2
-            return 0
+            return 2 if action in ("create_pr", "commit", "push", "delete") else 0
 
         return self.TOOL_TIERS.get(tool_name, 2)
+
+    @staticmethod
+    def _file_tier(action: str, params: dict[str, Any]) -> int:
+        """Reads are 0, new files are 1, anything that can lose data is 2."""
+        if action in ("list", "read", "find", "info", "largest", "disk_usage"):
+            return 0
+        if action in ("open", "open_folder", "create_folder"):
+            return 1
+        if action in ("create_file", "write"):
+            try:
+                from actions.file_controller import _resolve_path
+                base = _resolve_path(params.get("path", "desktop"))
+                target = base / params["name"] if params.get("name") else base
+                return 2 if target.exists() else 1
+            except Exception:
+                return 2
+        return 2   # delete, move, copy, rename, organise, unknown
 
     def classify_tier(self, tool_name: str, parameters: dict[str, Any] | None = None) -> int:
         """Alias for get_tier() — used by existing code."""
@@ -204,7 +334,7 @@ class SecurityBroker:
     ) -> dict[str, Any]:
         """
         Processes a tool execution request through the security broker.
-        Returns result dict with status: 'executed', 'blocked_pending_confirmation', or 'dry_run'.
+        Returns result dict with status: 'executed', 'pending_approval', 'dry_run' or 'error'.
         """
         tier = self.classify_tier(tool_name, parameters)
         action_id = str(uuid.uuid4())[:8]
@@ -237,6 +367,10 @@ class SecurityBroker:
                 return {"status": "executed", "action_id": action_id, "tier": tier, "result": result}
             except Exception as e:
                 logger.error(f"Error executing {tool_name}: {e}")
+                self._append_log(ActionLogEntry(
+                    id=action_id, tool_name=tool_name, tier=tier, description=description,
+                    parameters=parameters, status="failed",
+                ))
                 return {"status": "error", "error": str(e)}
 
         # Generate interactive preview payload
@@ -254,8 +388,7 @@ class SecurityBroker:
             preview=preview,
             spoken_summary=spoken_summary,
         )
-        self._pending_approvals[action_id] = entry
-        self._append_log(entry)
+        self._add_pending(entry, execute_fn)
         return {
             "status": "pending_approval",
             "action_id": action_id,
@@ -300,24 +433,24 @@ class SecurityBroker:
                 "url": url,
                 "action": action or "form_submit",
                 "fields": fields,
-                "spoken_summary": f"I have filled the form fields on {url}. Ready for your review before final submission.",
+                "spoken_summary": f"I'd like to {action or 'interact'} on {url}. Please review it first.",
             }
 
         # 3. Code Diff / Git PR Preview
         if tool_name in ("dev_agent", "code_helper", "github_manager"):
             files = params.get("files") or [params.get("file_path") or params.get("output_path") or "source"]
             desc = params.get("description") or description
-            diff = params.get("diff") or params.get("code") or f"// Staged modifications for: {desc}"
+            diff = params.get("diff") or params.get("code") or ""
             return {
                 "type": "git_diff",
                 "title": f"Code Staging: {desc[:45]}",
                 "files": files if isinstance(files, list) else [files],
                 "diff": diff,
-                "spoken_summary": f"I've prepared the code modifications for {desc[:35]}. The unified diff is ready for review on your dashboard.",
+                "spoken_summary": f"I'm ready to run the coding task: {desc[:60]}. Please approve it.",
             }
 
         # 4. Shopping / Cart Checkout Preview
-        if tool_name in ("purchase_item", "payment_action"):
+        if tool_name in ("purchase_item", "payment_action", "shopping_cart"):
             item = params.get("item") or params.get("product") or "Item"
             amount = params.get("amount") or params.get("price") or "$0.00"
             return {
@@ -325,8 +458,8 @@ class SecurityBroker:
                 "title": f"Purchase Authorization: {item}",
                 "item": item,
                 "amount": str(amount),
-                "otp_required": True,
-                "spoken_summary": f"I've prepared the checkout for {item} totaling {amount}. This requires your explicit OTP confirmation to commit.",
+                "items": params.get("items") or [],
+                "spoken_summary": f"I've prepared the checkout for {item} totaling {amount}. Nothing is bought until you approve, and you complete payment yourself.",
             }
 
         # 5. File Deletion / Destructive Storage Preview
@@ -344,8 +477,8 @@ class SecurityBroker:
         return {
             "type": "system_command",
             "title": f"System Command: {tool_name}",
-            "description": description or f"Execute {tool_name}({parameters})",
-            "parameters": parameters,
+            "description": description or f"Execute {tool_name}",
+            "parameters": redact(parameters),
             "spoken_summary": f"I have staged the action {tool_name}. Please confirm to execute.",
         }
 
@@ -376,8 +509,7 @@ class SecurityBroker:
             preview=preview_data,
             spoken_summary=spoken_summary,
         )
-        self._pending_approvals[action_id] = entry
-        self._append_log(entry)
+        self._add_pending(entry, execute_fn)
         return {
             "ok": True,
             "action_id": action_id,
@@ -387,22 +519,65 @@ class SecurityBroker:
         }
 
     def approve_action(self, action_id: str, approver: str = "user_ui") -> dict[str, Any]:
-        entry = self._pending_approvals.pop(action_id, None)
+        """Approve a pending action and run it. Blocks until the action finishes."""
+        self._expire_stale()
+        entry, execute_fn = self._take(action_id)
         if not entry:
-            return {"ok": False, "error": "Action not found or already processed"}
-        entry.status = "approved"
+            return {"ok": False, "error": "Action not found, expired or already processed"}
         entry.confirmed_by = approver
+        entry.status = "approved"
         self._append_log(entry)
-        return {"ok": True, "action": entry.to_dict()}
+        if execute_fn is None:
+            return {"ok": True, "action": entry.to_dict(), "result": None}
+        try:
+            result = execute_fn()
+        except Exception as e:
+            entry.status = "failed"
+            self._append_log(entry)
+            self._emit("failed", entry, str(e))
+            return {"ok": False, "error": str(e), "action": entry.to_dict()}
+        entry.status = "executed"
+        self._append_log(entry)
+        self._emit("executed", entry, result)
+        return {"ok": True, "action": entry.to_dict(), "result": result}
 
     def reject_action(self, action_id: str, rejector: str = "user_ui") -> dict[str, Any]:
-        entry = self._pending_approvals.pop(action_id, None)
+        entry, _ = self._take(action_id)
         if not entry:
-            return {"ok": False, "error": "Action not found or already processed"}
+            return {"ok": False, "error": "Action not found, expired or already processed"}
         entry.status = "rejected"
         entry.confirmed_by = rejector
         self._append_log(entry)
+        self._emit("rejected", entry)
         return {"ok": True, "action": entry.to_dict()}
+
+    # ── Spoken / typed confirmation ──────────────────────────────────────────
+
+    _APPROVE = re.compile(r"(yes )?(approve|approved|confirm|confirmed)( (it|that|this|the action))?", re.I)
+    _REJECT  = re.compile(r"(no )?(reject|rejected|deny|cancel)( (it|that|this|the action))", re.I)
+
+    def match_reply(self, text: str) -> str | None:
+        """'approve' / 'reject' when the whole utterance is a confirmation phrase, else None."""
+        clean = re.sub(r"[^a-z ]", "", str(text).lower()).strip()
+        if self._APPROVE.fullmatch(clean):
+            return "approve"
+        if self._REJECT.fullmatch(clean) or clean in ("reject", "deny"):
+            return "reject"
+        return None
+
+    def answer_pending(self, decision: str, by: str = "voice") -> str | None:
+        """Apply a spoken decision. Refuses to guess when several actions wait."""
+        pending = self.get_pending_approvals()
+        if not pending:
+            return None
+        if len(pending) > 1:
+            return f"{len(pending)} actions are waiting. Please pick one in the Approvals view."
+        action_id, desc = pending[0]["id"], pending[0]["description"]
+        if decision == "reject":
+            self.reject_action(action_id, rejector=by)
+            return f"Cancelled: {desc}"
+        res = self.approve_action(action_id, approver=by)
+        return str(res.get("result") or "Done.") if res["ok"] else f"That failed: {res['error']}"
 
 
 _broker = SecurityBroker()

@@ -18,8 +18,10 @@ Skills are Python modules in skills/catalog/ with a standard interface:
 
 from __future__ import annotations
 
+import ast
 import importlib.util
 import json
+import re
 import sys
 import traceback
 from datetime import datetime
@@ -57,6 +59,50 @@ def _load_module(path: Path):
     return mod
 
 
+# Skills that ship with ROSE. Their declared tier is trusted; anything else is
+# third-party or generated code and always needs approval to run.
+_BUNDLED = {
+    "arxiv_search", "calculator", "crypto_tracker", "datasheet_reader", "github_manager",
+    "mckinsey_report_analyzer", "paper_analyzer", "pdf_summarizer", "speedtest_runner",
+    "system_backup", "unit_converter",
+}
+_SKILL_ID = re.compile(r"[A-Za-z0-9_]{1,64}")
+
+
+def _skill_path(skill_id: str) -> Path | None:
+    """Catalog file for an id, or None when the id could escape the catalog."""
+    return _CATALOG / f"{skill_id}.py" if _SKILL_ID.fullmatch(str(skill_id)) else None
+
+
+def _read_meta(path: Path) -> dict:
+    """Read SKILL_META and run()'s parameters without executing the file."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    meta: dict = {}
+    for node in tree.body:
+        target = node.targets[0] if isinstance(node, ast.Assign) else getattr(node, "target", None)
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and getattr(target, "id", "") == "SKILL_META" and node.value:
+            meta = ast.literal_eval(node.value)
+        elif isinstance(node, ast.FunctionDef) and node.name == "run":
+            args = node.args.args
+            required = len(args) - len(node.args.defaults)
+            meta["params"] = [{"name": a.arg, "required": i < required} for i, a in enumerate(args)]
+    return meta
+
+
+def get_skill_tier(skill_id: str, arguments: Any = None) -> int:
+    """Security tier for running a skill (see STANDARDS.md)."""
+    path = _skill_path(skill_id)
+    if skill_id not in _BUNDLED or path is None or not path.exists():
+        return 2
+    if skill_id == "github_manager" and isinstance(arguments, dict):
+        if str(arguments.get("action", "")).lower() in ("create_pr", "commit", "push", "delete"):
+            return 2
+    try:
+        return int(_read_meta(path).get("tier", 0))
+    except Exception:
+        return 2
+
+
 class SkillManager:
     """Singleton-style manager. Use SkillManager() anywhere — state is file-backed."""
 
@@ -85,8 +131,7 @@ class SkillManager:
             if py.name.startswith("_"):
                 continue
             try:
-                mod = _load_module(py)
-                meta: dict = getattr(mod, "SKILL_META", {})
+                meta = _read_meta(py)
                 name = meta.get("name", py.stem)
 
                 # Check platform requirement
@@ -110,7 +155,9 @@ class SkillManager:
                     "author":               author,
                     "knowledge_type":       knowledge_type,
                     "tags":                 meta.get("tags", []),
-                    "tier":                 meta.get("tier", 0),
+                    "tier":                 get_skill_tier(py.stem),
+                    "params":               meta.get("params", []),
+                    "bundled":              py.stem in _BUNDLED,
                     "platform_req":         platform_req,
                     "hardware_req":         hardware_req,
                     "supported":            supported,
@@ -157,28 +204,34 @@ class SkillManager:
         Install a skill from a URL or local file path.
         source: URL (https://...) or local path to a .py file
         """
-        import shutil
         import urllib.request
 
         try:
-            if source.startswith("http://") or source.startswith("https://"):
-                fname = (name or Path(source).stem).replace(" ", "_") + ".py"
-                dest  = _CATALOG / fname
-                urllib.request.urlretrieve(source, dest)
-                return f"Skill installed from URL → {fname}"
+            skill_id = re.sub(r"[^A-Za-z0-9_]", "_", name or Path(source).stem).strip("_")
+            dest = _skill_path(skill_id)
+            if dest is None:
+                return "Failed to install skill: it needs a plain name."
+            if skill_id in _BUNDLED:
+                return f"Failed to install skill: '{skill_id}' is a built-in skill."
+            if source.startswith(("http://", "https://")):
+                with urllib.request.urlopen(source, timeout=20) as resp:
+                    code = resp.read(1_000_000).decode("utf-8")
             else:
-                src = Path(source)
-                if not src.exists():
-                    return f"File not found: {source}"
-                fname = (name or src.stem).replace(" ", "_") + ".py"
-                shutil.copy2(src, _CATALOG / fname)
-                return f"Skill installed from file → {fname}"
+                src = Path(source).expanduser()
+                if not src.is_file():
+                    return f"Failed to install skill: file not found: {source}"
+                code = src.read_text(encoding="utf-8")
+            tree = ast.parse(code)
+            if not any(isinstance(n, ast.FunctionDef) and n.name == "run" for n in tree.body):
+                return "Failed to install skill: it has no run() function."
+            dest.write_text(code, encoding="utf-8")
+            return f"Skill installed: {skill_id}"
         except Exception as e:
             return f"Failed to install skill: {e}"
 
     def delete_skill(self, skill_id: str) -> str:
-        target = _CATALOG / f"{skill_id}.py"
-        if target.exists():
+        target = _skill_path(skill_id)
+        if target and target.exists():
             target.unlink()
             with _lock:
                 state = _load_state()
@@ -195,8 +248,8 @@ class SkillManager:
         if not state.get(skill_id, True):
             return f"Skill '{skill_id}' is disabled."
 
-        path = _CATALOG / f"{skill_id}.py"
-        if not path.exists():
+        path = _skill_path(skill_id)
+        if path is None or not path.exists():
             return f"Skill '{skill_id}' not found in catalog."
 
         try:
