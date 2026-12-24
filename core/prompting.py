@@ -57,7 +57,9 @@ def _dates(request: str, today: date) -> list[str]:
     """
     low, found = request.lower(), []
     if re.search(r"\b(tomorrow|kal)\b", low):
-        found.append(f"Tomorrow is {today + timedelta(days=1)}.")
+        # Measured wording: with only the bare date, the 4B often added another day to it.
+        tomorrow = today + timedelta(days=1)
+        found.append(f"Tomorrow (kal) is {tomorrow:%A, %d %B %Y}, written {tomorrow}.")
     named = [(d, m) for d, m in re.findall(rf"\b{_DAY}\s+(?:of\s+)?{_MONTH}\b(?!,?\s+\d{{4}})", low)]
     named += [(d, m) for m, d in re.findall(rf"\b{_MONTH}\s+{_DAY}\b(?!,?\s+\d{{4}})", low)]
     for day, month in dict.fromkeys(named):
