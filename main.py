@@ -922,15 +922,42 @@ class RoseApp:
         return False
 
 
+def _run_direct_skill(skill_id: str, args_json: str = "{}") -> int:
+    """Execute a single catalog skill headlessly from the CLI and print its output."""
+    import json
+    from skills.manager import execute_skill
+
+    try:
+        kwargs = json.loads(args_json) if args_json else {}
+        if not isinstance(kwargs, dict):
+            print("[ROSE] --args must be a JSON object, e.g. '{\"action\":\"scan\"}'")
+            return 2
+    except json.JSONDecodeError as e:
+        print(f"[ROSE] Invalid JSON in --args: {e}")
+        return 2
+
+    print(execute_skill(skill_id, **kwargs))
+    return 0
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="ROSE, a local-first assistant")
-    parser.add_argument("--headless", action="store_true", help="run without the desktop window; use the web dashboard")
-    headless = parser.parse_args().headless
+    parser = argparse.ArgumentParser(description="ROSE — task-first local AI assistant")
+    parser.add_argument("--headless", "--no-ui", action="store_true", dest="headless",
+                        help="run without the desktop window; focus purely on task execution")
+    parser.add_argument("--skill", type=str, default=None,
+                        help="run one catalog skill directly from the CLI and exit (zero UI)")
+    parser.add_argument("--args", type=str, default="{}",
+                        help="JSON object of keyword arguments for --skill")
+    args = parser.parse_args()
+
+    if args.skill:
+        raise SystemExit(_run_direct_skill(args.skill, args.args))
+
     from actions.trace_logger import get_trace_logger
     from core.logs import setup_logging
     setup_logging()
     get_trace_logger().close_open_runs()
-    if headless:
+    if args.headless:
         from core.headless_ui import HeadlessUI
         ui: Any = HeadlessUI()
     else:

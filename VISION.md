@@ -8,6 +8,10 @@ Rose is a fully local, privacy-first AI companion. She runs on your own hardware
 
 No API dependency, no per-token cost, no vendor able to see your files, your voice, or your habits. The tradeoff is that Rose has to be smart about hardware constraints, and has to earn the trust that comes with deep system access — which is why the architecture below puts a permission layer between "Rose decided to do something" and "it actually happened."
 
+## Task-First, Not UI-First
+
+Rose is built to **finish real work and tasks reliably**, not to be a flashy UI demo. The core runtime, tool dispatcher, skills, hardware controllers, RAM/model optimizers, and messaging connectors must all run cleanly headlessly (`--headless`, `--skill`, CLI, or API) with minimal memory overhead. Desktop and web UIs are strictly optional, thin control surfaces — never the primary focus or a blocker for getting tasks done.
+
 ## Architecture
 
 Rose is not one program — it's an orchestrator with four surrounding systems:

@@ -11,9 +11,9 @@
 
 <br>
 
-**An AI assistant that runs on your own computer.**<br>
-Talk or type. It writes text and code, uses your apps and files, learns how you like things,<br>
-and waits for your **yes** before anything risky.
+**A task-first AI assistant that runs on your own computer.**<br>
+Built to finish real work, with or without a screen. It writes text and code, uses your apps, files and boards,<br>
+learns how you like things, and waits for your **yes** before anything risky.
 
 [Get started](#get-started) · [Features](#what-it-does) · [How it works](#how-it-works) · [Skills](#skills-and-learning) · [How we built it](#how-we-built-it) · [Architecture](docs/ARCHITECTURE.md)
 
@@ -64,10 +64,24 @@ python setup.py --check
 
 The desktop window opens, and the dashboard is at **http://localhost:8000**. Choose **Start privately** to keep everything local, or enter a Gemini API key to use Google's live voice model.
 
-On a computer without a screen, use the dashboard alone:
+### Without the desktop window
+
+This uses less memory and suits servers and small machines. Everything still works from the dashboard.
 
 ```bash
-./start.sh --headless
+python main.py --headless
+```
+
+You can also run one Python skill from the terminal, with no window or dashboard:
+
+```bash
+python main.py --skill ram_optimizer
+```
+```bash
+python main.py --skill model_selector --args '{"action":"matrix"}'
+```
+```bash
+python main.py --skill hardware_controller --args '{"action":"scan"}'
 ```
 
 ## Code with it
@@ -171,8 +185,22 @@ Letters, essays, emails and documents, in your tone.
 </td>
 <td width="50%" valign="top">
 
-**🔧 Tinkers**<br>
-Identifies ESP32, Arduino and Raspberry Pi boards, writes starter code, and suggests a model that suits your hardware.
+**🔧 Controls hardware**<br>
+Finds ESP32, ESP8266, Arduino and Raspberry Pi boards, writes starter code, sends commands you approve, and learns from your notes.
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+**🧮 Fits your machine**<br>
+Picks the best local model for each kind of task from your memory and graphics card, and learns from your ratings.
+
+</td>
+<td width="50%" valign="top">
+
+**🧹 Frees memory**<br>
+When memory passes 90%, suggests what is safe to close. System programs and ROSE itself are protected.
 
 </td>
 </tr>
@@ -216,11 +244,12 @@ A skill is a plain `SKILL.md` file: a name, when to use it, and the steps. ROSE 
 
 Add your own on the Skills page or in `skills/learned/<name>/SKILL.md`. Skills written for other assistants in the same format work too, if they don't rely on that assistant's own tools.
 
-ROSE learns in three ways:
+ROSE learns in four ways:
 
 - **Your preferences.** Say "from now on, keep it short" and it saves a rule it follows in every later chat.
 - **New skills.** After a task with several steps, it can draft a reusable skill. You approve it first.
 - **What works.** When a tool keeps failing, ROSE is told to try another way.
+- **Your hardware.** It keeps your board notes and your ratings of local models.
 
 You can read and delete everything it has learned. This guides the model through its instructions; it does not retrain the model.
 
@@ -273,20 +302,27 @@ pip install -r requirements-dev.txt
 python run_tests.py
 ```
 
+Before you edit, get the latest work so you don't overwrite anyone's:
+
+```bash
+git pull --rebase origin main
+```
+
 The tests use temporary files and mocked services. They do not cover microphones, speakers, a live model or real accounts.
 
 ```text
-main.py          starts everything
-ui.py            desktop window
+main.py          starts everything (--headless, --skill)
+ui.py            desktop window, only loaded when it is used
 core/            agent loop, tool dispatcher, skills, learning, speech, logs
 actions/         the tools, and security_broker.py which gates them
-connectors/      accounts ROSE can read
+connectors/      Slack, Telegram, WhatsApp, Obsidian, RSS and more
+rose_platform/   Windows, Linux and macOS differences
 dashboard/       web server and pages
 memory/          database, conversations, facts about you, settings
 skills/          SKILL.md library and Python skills
 ```
 
-Every tool call goes through `ToolDispatcher` and then the security broker. To add a tool, declare it in `core/tool_declarations.py`, map it in `core/tool_dispatcher.py` and give it a tier in `actions/security_broker.py`. See [ARCHITECTURE.md](docs/ARCHITECTURE.md) for how it fits together, [STANDARDS.md](STANDARDS.md) for the rules and [FEATURES.md](FEATURES.md) for the roadmap.
+Every tool call goes through `ToolDispatcher` and then the security broker. To add a tool, declare it in `core/tool_declarations.py`, map it in `core/tool_dispatcher.py` and give it a tier in `actions/security_broker.py`. It must work without the desktop window. See [ARCHITECTURE.md](docs/ARCHITECTURE.md) for how it fits together, [STANDARDS.md](STANDARDS.md) for the rules and [FEATURES.md](FEATURES.md) for the roadmap.
 
 AI agents and people work on this repository together. Read [AGENTS.md](AGENTS.md) first, and claim files in [LOGS.md](LOGS.md) before editing them.
 
