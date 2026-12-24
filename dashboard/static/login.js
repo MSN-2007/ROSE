@@ -10,7 +10,7 @@ async function connect(pin) {
     location.replace("/");
   } catch { message.textContent = "Can't reach ROSE. Check that it is running."; }
 }
-form.addEventListener("submit", (e) => { e.preventDefault(); connect(key.value); });
+form.addEventListener("submit", (e) => { e.preventDefault(); void connect(key.value); });
 // A scanned code carries the key after the #, which browsers never send in the request.
 const scanned = location.hash.slice(1);
-if (scanned) { history.replaceState(null, "", "/login"); connect(scanned); }
+if (scanned) { history.replaceState(null, "", "/login"); void connect(scanned); }

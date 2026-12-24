@@ -64,7 +64,7 @@ async function act(promise, done, refresh = true) {
 
 // ── The rose ───────────────────────────────────────────────────────────────
 // A rose curve, r = cos(kθ), layered three deep. How far it opens follows ROSE's state.
-const rose = { state: "idle", open: 0.45, turn: 0, canvases: new Set() };
+const rose = { state: "idle", open: 0.45, turn: 0, level: 0, place: "home", canvases: new Set() };
 const TARGET = { offline: 0.16, idle: 0.55, listening: 0.8, thinking: 0.68, speaking: 1 };
 
 function drawRose(canvas, t) {
@@ -105,6 +105,22 @@ function animate(t) {
   for (const c of rose.canvases) c.isConnected ? drawRose(c, t) : rose.canvases.delete(c);
   if (!reduced) requestAnimationFrame(animate);
 }
+// The 3D version, behind the page. Without WebGL the flat rose above stays.
+let scene = null;
+async function start3d() {
+  try {
+    const { start } = await import("/static/scene.js");
+    scene = start($("scene"), rose, { still: reduced });
+    document.documentElement.classList.add("three");
+  } catch (e) { console.info("3D is off:", e.message); }
+}
+function place() {
+  const chat = current === "chat";
+  rose.place = chat && !items.length && !draft ? "home" : "side";
+  $("scene").classList.toggle("quiet", !chat);
+  $("scene").classList.toggle("beside", rose.place === "side");
+  scene?.refresh();
+}
 function roseCanvas() {
   const c = h("canvas", { "aria-hidden": "true" });
   rose.canvases.add(c);
@@ -114,9 +130,9 @@ const STATUS = { offline: "Reconnecting to ROSE…", idle: "Ready", listening: "
 function setState(state) {
   rose.state = state;
   if ($("status")) $("status").textContent = STATUS[state];
-  if (reduced) { rose.open = TARGET[state]; requestAnimationFrame(animate); }
+  if (reduced) { rose.open = TARGET[state]; requestAnimationFrame(animate); scene?.refresh(); }
 }
-const rest = () => setState(mic ? "listening" : "idle");
+const rest = () => setState(mic || dictation ? "listening" : "idle");
 
 // ── Text formatting ────────────────────────────────────────────────────────
 function inline(text) {
@@ -133,10 +149,19 @@ function inline(text) {
   out.push(text.slice(at));
   return out;
 }
+function codeBlock(text) {
+  return h("div", { class: "code" }, h("pre", {}, text), h("button", { type: "button", onclick: async (e) => {
+    try { await navigator.clipboard.writeText(text); e.target.textContent = "Copied"; } catch { toast("Select the text to copy it."); }
+  } }, "Copy"));
+}
+function diffBlock(text) {
+  const kind = (l) => (/^(\+\+\+|---|@@)/.test(l) ? "at" : { "+": "add", "-": "cut" }[l[0]] || "");
+  return h("pre", { class: "diff" }, text.split("\n").map((l) => h("span", { class: kind(l) }, `${l}\n`)));
+}
 function rich(text) {
   const out = [];
   for (const [i, part] of text.split(/```[^\n]*\n?/).entries()) {
-    if (i % 2) { out.push(h("pre", {}, part.trimEnd())); continue; }
+    if (i % 2) { out.push(codeBlock(part.trimEnd())); continue; }
     let list = null, para = [];
     const flush = () => { if (para.length) out.push(h("p", {}, para.flatMap((l, n) => (n ? [h("br"), ...inline(l)] : inline(l))))); para = []; };
     for (const line of part.split("\n")) {
@@ -144,7 +169,7 @@ function rich(text) {
       if (item) {
         flush();
         const tag = item[1] ? "UL" : "OL";
-        if (!list || list.tagName !== tag) out.push((list = h(tag.toLowerCase())));
+        if (list?.tagName !== tag) { list = h(tag.toLowerCase()); out.push(list); }
         list.append(h("li", {}, inline(item[2])));
       } else {
         list = null;
@@ -184,10 +209,27 @@ function handle(ev) {
     case "learned": items.push(ev); renderLog(); break;
     case "thinking": if (ev.on) setState("thinking"); else rest(); break;
     case "delta": draft = (draft ? draft + " " : "") + ev.text; renderLog(); break;
-    case "tool": if ($("status") && ev.status === "running") $("status").textContent = `Using ${ev.name.replaceAll("_", " ")}…`; break;
-    case "approval": refreshPending(); if (current === "approvals") show("approvals", false); break;
+    case "tool": showTool(ev); break;
+    case "approval": settleStep(ev); void refreshPending(); if (current === "approvals") void show("approvals", false); break;
     case "reset": items = []; draft = null; renderLog(); break;
   }
+}
+// Each step ROSE takes shows as one line that updates when it finishes.
+function showTool(ev) {
+  if (ev.status === "running") {
+    if ($("status")) $("status").textContent = `Using ${ev.name.replaceAll("_", " ")}…`;
+    draft = null;
+    items.push(ev);
+  } else {
+    const step = items.findLast((i) => i.type === "tool" && i.name === ev.name && i.status === "running");
+    if (step) step.status = ev.status;
+  }
+  renderLog();
+}
+function settleStep(ev) {
+  const status = { executed: "ok", failed: "error", rejected: "rejected", expired: "expired" }[ev.event];
+  const step = status && items.findLast((i) => i.type === "tool" && i.status === "pending" && i.detail === ev.entry?.description);
+  if (step) { step.status = status; renderLog(); }
 }
 function say(text) {
   if (!speakReplies() || !window.speechSynthesis) return;
@@ -211,28 +253,90 @@ let engine = null;
 async function refreshEngine() { engine = await api("/api/overview"); drawNav(); }
 
 // ── Microphone ─────────────────────────────────────────────────────────────
-let mic = null;
-async function toggleMic() {
-  if (mic) { mic.stop(); return; }
-  if (!navigator.mediaDevices || !window.AudioWorkletNode) { toast("The microphone needs https or localhost. Connect with the code from Settings."); return; }
+let mic = null, dictation = null;
+const RATE = 16000;
+
+// Open the microphone and pass on 16 kHz int16 blocks. The loudness also moves the rose.
+async function openMic(onblock) {
+  if (!navigator.mediaDevices || !window.AudioWorkletNode) { toast("The microphone needs https or localhost. Connect with the code from Settings."); return null; }
   let stream;
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
-  catch { toast("Microphone access was blocked. Allow it in your browser's site settings."); return; }
-  const ctx = new AudioContext(), ws = new WebSocket(wsUrl("/ws/phone-audio"));
-  mic = { stop() { stream.getTracks().forEach((t) => t.stop()); ctx.close(); ws.close(); mic = null; rest(); micButton(); } };
-  ws.onopen = () => ws.send(JSON.stringify({ token }));
-  ws.onclose = () => mic && mic.stop();
+  catch (e) { toast(e.name === "NotFoundError" ? "No microphone was found." : "Microphone access was blocked. Allow it in your browser's site settings."); return null; }
+  const ctx = new AudioContext();
   await ctx.audioWorklet.addModule("/static/mic.js");
   const node = new AudioWorkletNode(ctx, "mic");
-  node.port.onmessage = (e) => ws.readyState === 1 && rose.state !== "speaking" && ws.send(e.data);
+  node.port.onmessage = (e) => {
+    const block = new Int16Array(e.data);
+    let sum = 0;
+    for (const x of block) sum += x * x;
+    const loud = Math.sqrt(sum / block.length) / 32768;
+    rose.level = Math.min(1, loud * 9);
+    onblock(block, loud);
+  };
   ctx.createMediaStreamSource(stream).connect(node);
   node.connect(ctx.destination);
-  setState("listening"); micButton();
+  return { close() { node.port.onmessage = null; stream.getTracks().forEach((t) => t.stop()); ctx.close(); rose.level = 0; } };
 }
-function micButton() {
-  const b = $("mic");
-  if (b) { b.textContent = mic ? "Stop" : "Talk"; b.classList.toggle("live", !!mic); }
+
+// Talk: a spoken conversation. ROSE hears you, answers and listens again.
+async function toggleMic() {
+  if (mic) { mic.stop(); return; }
+  if (dictation) await dictation.stop();
+  const ws = new WebSocket(wsUrl("/ws/phone-audio"));
+  ws.onopen = () => ws.send(JSON.stringify({ token }));
+  const input = await openMic((block) => { if (ws.readyState === 1 && rose.state !== "speaking") ws.send(block.buffer); });
+  if (!input) { ws.close(); return; }
+  mic = { stop() { input.close(); ws.close(); mic = null; rest(); micButtons(); } };
+  ws.onclose = () => mic?.stop();
+  rest(); micButtons();
 }
+
+// Dictate: voice to text. Each phrase is written into the message box when you pause, ready to edit.
+async function toggleDictation() {
+  if (dictation) { await dictation.stop(); return; }
+  if (mic) mic.stop();
+  let blocks = [], quiet = 0, voiced = 0, line = Promise.resolve();
+  const flush = () => {
+    const speech = blocks, enough = voiced >= RATE * 0.25;
+    blocks = []; quiet = voiced = 0;
+    if (!enough) return;
+    line = line.then(async () => {
+      const res = await fetch("/api/transcribe", { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: new Blob(speech) })
+        .then((r) => r.json()).catch(() => ({ ok: false, error: "Can't reach ROSE. Check that it is running." }));
+      if (res.ok) insertText(res.text); else { toast(res.error); if (dictation) void dictation.stop(); }
+    });
+  };
+  const input = await openMic((block, loud) => {
+    blocks.push(block);
+    if (loud > 0.008) { voiced += block.length; quiet = 0; } else quiet += block.length;
+    if (!voiced && blocks.length > 4) blocks.shift();   // keep only a moment of silence before speech
+    const length = blocks.length * block.length;
+    if ((voiced && quiet > RATE * 0.7) || length > RATE * 25) flush();
+  });
+  if (!input) return;
+  dictation = { async stop() {
+    input.close(); dictation = null; micButtons(); flush();
+    if ($("status")) $("status").textContent = "Writing it down…";
+    await line; rest();
+  } };
+  rest(); micButtons();
+}
+function insertText(text) {
+  const box = $("message");
+  if (!box || !text) return;
+  const from = box.selectionStart, before = box.value.slice(0, from);
+  box.setRangeText((before && !/\s$/.test(before) ? " " : "") + text, from, box.selectionEnd, "end");
+  box.dispatchEvent(new Event("input"));
+}
+function micButtons() {
+  for (const [id, on, off, live] of [["mic", "Stop talking", "Talk", mic], ["dictate", "Stop", "Dictate", dictation]]) {
+    const b = $(id);
+    if (b) { b.textContent = live ? on : off; b.classList.toggle("live", !!live); }
+  }
+}
+addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "m" && current === "chat") { e.preventDefault(); void toggleDictation(); }
+});
 
 // ── Pages ──────────────────────────────────────────────────────────────────
 const page = (title, intro, ...blocks) => h("div", { class: "page" }, h("header", {}, h("h1", {}, title), intro && h("p", {}, intro)), ...blocks);
@@ -261,22 +365,31 @@ function form(submit, onsubmit, ...kids) {
 const remove = (label, path, options = { method: "DELETE" }) => h("button", { class: "plain", onclick: () => act(api(path, options), "Removed.") }, label);
 const when = (iso) => new Date(iso).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
+const STEP = { running: "Working", ok: "Done", error: "Failed", pending: "Needs approval", dry_run: "Test only", rejected: "Rejected", expired: "Expired" };
+function logItem(i) {
+  if (i.type === "learned") return h("div", { class: "event" }, `Learned: ${i.text}`);
+  if (i.type === "tool") return h("div", { class: `event step ${i.status}` }, h("span", {}, i.detail || i.name.replaceAll("_", " ")), h("b", {}, STEP[i.status] || i.status));
+  if (i.source === "approval" && i.text.includes("\n")) {   // output of an approved step: one line, the rest on request
+    const [first, ...more] = i.text.split("\n");
+    return h("details", { class: "event" }, h("summary", {}, inline(first)), diffBlock(more.join("\n")));
+  }
+  return i.speaker === "user" ? h("div", { class: "msg user" }, i.text) : h("div", { class: "msg rose" }, rich(i.text));
+}
 function renderLog() {
+  place();
   const log = $("log");
   if (!log) return;
   log.parentElement.classList.toggle("empty", !items.length && !draft);
   const follow = log.scrollHeight - log.scrollTop - log.clientHeight < 140;
-  log.replaceChildren(...items.map((i) => i.type === "learned"
-    ? h("div", { class: "event" }, `Learned: ${i.text}`)
-    : h("div", { class: `msg ${i.speaker === "user" ? "user" : "rose"}` }, i.speaker === "user" ? i.text : rich(i.text))),
+  log.replaceChildren(...items.map(logItem),
     ...(draft ? [h("div", { class: "msg rose" }, rich(draft))] : []));
   if (follow) log.scrollTop = log.scrollHeight;
 }
 
-const IDEAS = ["Plan my day", "Research the best budget laptops", "Teach me how photosynthesis works", "Remind me to stretch every hour"];
+const IDEAS = ["Build me a snake game in Python", "Write a cover letter with me", "Research the best budget laptops", "Plan my day"];
 const views = {
   chat: { name: "Chat", wide: true, async draw() {
-    const input = h("textarea", { rows: 1, placeholder: "Ask or tell ROSE anything", "aria-label": "Message", oninput() { this.style.height = "auto"; this.style.height = `${this.scrollHeight}px`; } });
+    const input = h("textarea", { id: "message", rows: 1, placeholder: "Ask or tell ROSE anything", "aria-label": "Message", oninput() { this.style.height = "auto"; this.style.height = `${this.scrollHeight}px`; } });
     const send = async (text) => {
       text = text.trim();
       if (!text) return;
@@ -295,28 +408,43 @@ const views = {
       else toast(res.error);
     } });
     return h("div", { class: "chat empty" },
-      h("div", { class: "bloom" }, roseCanvas(), h("h1", {}, "What can I do for you?"), h("p", { id: "status" }, STATUS[rose.state]),
+      h("div", { class: "bloom" }, (rose.slot = roseCanvas()), h("h1", {}, "What should we make?"), h("p", { id: "status" }, STATUS[rose.state]),
         h("div", { class: "ideas" }, IDEAS.map((t) => h("button", { onclick: () => send(t) }, t)))),
       h("div", { id: "log", class: "log", role: "log", "aria-live": "polite" }),
       h("form", { class: "composer", onsubmit: (e) => { e.preventDefault(); send(input.value); } },
         h("button", { type: "button", class: "plain", onclick: () => picker.click() }, "Add file"), picker, input,
-        h("button", { type: "button", id: "mic", onclick: toggleMic }, "Talk"), h("button", { class: "primary" }, "Send")),
+        h("button", { type: "button", id: "dictate", title: "Speak and it is typed for you (Ctrl+M)", onclick: toggleDictation }, "Dictate"),
+        h("button", { type: "button", id: "mic", title: "Have a spoken conversation", onclick: toggleMic }, "Talk"), h("button", { class: "primary" }, "Send")),
       h("div", { class: "under" },
         h("button", { class: "plain", onclick: (e) => { const on = !speakReplies(); localStorage.setItem("rose_speak", on ? "1" : "0"); if (!on) speechSynthesis.cancel(); e.target.textContent = on ? "Reading replies aloud" : "Read replies aloud"; } }, speakReplies() ? "Reading replies aloud" : "Read replies aloud"),
         h("button", { class: "plain", onclick: () => act(api("/api/conversation/reset", { method: "POST" }), "Started a new conversation.", false) }, "New conversation")));
-  }, after() { renderLog(); const l = $("log"); l.scrollTop = l.scrollHeight; micButton(); } },
+  }, after() { renderLog(); const l = $("log"); l.scrollTop = l.scrollHeight; micButtons(); } },
 
   approvals: { name: "Approvals", async draw() {
     const [now, past] = await Promise.all([api("/api/security/pending"), api("/api/security/audit")]);
     const decide = (id, choice) => act(api(`/api/security/${choice}`, { body: { action_id: id } }), choice === "approve" ? "Approved. Running now." : "Rejected. Nothing was changed.").then(refreshPending);
     const list = (now.pending || []).map((a) => h("article", { class: `approval t${a.tier}` },
       h("h2", {}, a.description), h("p", { class: "hint" }, a.tier === 3 ? "This can't be undone." : "This changes or sends something."),
-      h("details", {}, h("summary", {}, "Show details"), h("pre", {}, JSON.stringify(a.parameters, null, 2))),
+      a.preview?.diff ? diffBlock(a.preview.diff) : h("details", {}, h("summary", {}, "Show details"), h("pre", {}, JSON.stringify(a.parameters, null, 2))),
       h("div", { class: "row" }, h("button", { class: "primary", onclick: () => decide(a.id, "approve") }, "Approve"), h("button", { onclick: () => decide(a.id, "reject") }, "Reject"))));
     const log = (past.log || []).filter((a) => a.tier >= 2 && a.status !== "approved" && a.status !== "pending").slice(0, 30);
     return page("Approvals", "ROSE asks before it sends, overwrites, deletes, runs code or spends. Requests expire after 15 minutes.",
       block(null, ...(list.length ? list : [empty("Nothing is waiting for you.")])),
       block("Earlier decisions", rows(log, (a) => li(a.description, when(a.logged_at || a.timestamp), h("span", { class: a.status === "executed" ? "good" : a.status === "failed" ? "bad" : "" }, { executed: "Done", failed: "Failed", rejected: "Rejected", expired: "Expired", dry_run: "Test only" }[a.status] || a.status)), "No decisions yet.")));
+  } },
+
+  code: { name: "Code", async draw() {
+    const w = await api("/api/workspace"), viewer = h("div", { class: "viewer" }, empty("Pick a file to read it."));
+    const open = async (path, button) => {
+      const res = await api(`/api/workspace/file?path=${encodeURIComponent(path)}`);
+      for (const b of button.closest("ul").querySelectorAll("[aria-current]")) b.removeAttribute("aria-current");
+      button.setAttribute("aria-current", "true");
+      viewer.replaceChildren(h("h2", {}, path), res.ok ? codeBlock(res.text) : h("p", { class: "bad" }, res.error));
+    };
+    return page("Code", "The folder ROSE writes and runs code in. Its coding tools only open files in here, and it asks before it changes a file or runs a command.",
+      block(null, h("p", {}, h("code", {}, w.path)),
+        h("details", {}, h("summary", {}, "Use another folder"), form("Use this folder", (v) => act(api("/api/workspace", { body: v }), "ROSE now works in that folder."), field("Folder", "path", { required: true }, "Full path on the computer running ROSE. Pick one project, not your whole home folder.")))),
+      w.files?.length ? h("div", { class: "files" }, h("ul", {}, w.files.map((f) => h("li", {}, h("button", { onclick: (e) => open(f, e.target) }, f)))), viewer) : empty("No files yet. Ask ROSE in chat to build something, for example: make a tip calculator web page."));
   } },
 
   skills: { name: "Skills", async draw() {
@@ -428,7 +556,7 @@ const views = {
 
   settings: { name: "Settings", async draw() {
     const [s, o] = await Promise.all([api("/api/settings"), api("/api/overview")]);
-    const pair = h("div", { class: "block" }), theme = localStorage.getItem("rose_theme") || "auto";
+    const pair = h("div", { class: "block" }), theme = localStorage.getItem("rose_theme") || "dark";
     const models = [...new Set([s.llm_model, ...(o.models || [])])].map((m) => [m, m]);
     return page("Settings", null,
       form("Save changes", async (v, f) => {
@@ -440,13 +568,14 @@ const views = {
         h("h2", {}, "Engine"), field("Where ROSE thinks", "mode", { options: [["local", "On this computer (private)"], ["gemini", "Google Gemini (cloud)"]], value: s.mode }, "Gemini mode sends your voice and requests to Google."),
         field("Gemini API key", "gemini_api_key", { type: "password", autocomplete: "off", placeholder: s.gemini_key_set ? "Saved. Leave empty to keep it" : "" }),
         field("Local model", "llm_model", o.models?.length ? { options: models, value: s.llm_model } : { value: s.llm_model }, o.model_online ? "Larger models follow skills and use tools more reliably." : "The model server isn't running. Install Ollama from ollama.com, then run: ollama pull " + s.llm_model),
-        field("Model server", "llm_provider", { options: [["ollama", "Ollama"], ["openai", "LM Studio, Jan or another OpenAI-style server"]], value: s.llm_provider }), field("Server address", "llm_url", { value: s.llm_url }),
+        field("Model server", "llm_provider", { options: [["ollama", "Ollama"], ["openai", "LM Studio, Jan or another OpenAI-style server"]], value: s.llm_provider }), field("Server address", "llm_url", { value: s.llm_url }, "A hosted OpenAI-style service works too, such as Anthropic's Claude at https://api.anthropic.com. Your requests then leave this computer."),
+        field("Key for that service", "llm_api_key", { type: "password", autocomplete: "off", placeholder: s.llm_key_set ? "Saved. Leave empty to keep it" : "" }, "Only for hosted services. Not needed for Ollama."),
         h("h2", {}, "Voice"), field("Speaking voice", "tts_engine", { options: [["kokoro", "Kokoro (private)"], ["edgetts", "Microsoft Edge (online)"], ["off", "Off"]], value: s.tts_engine }),
         field("Speech recognition", "stt_model", { options: [["tiny", "Tiny, fastest"], ["base", "Base"], ["small", "Small"], ["medium", "Medium"], ["large-v3", "Large, most accurate"]], value: s.stt_model }),
         toggle("Wait for a wake phrase", `Only respond after "Hey ${s.assistant_name}".`, s.wake_word_enabled, null, "wake_word_enabled"),
         h("h2", {}, "Behaviour"), toggle("Learn from me", "Remember corrections and suggest new skills.", s.learning_enabled, null, "learning_enabled"),
         toggle("Morning briefing", "When ROSE starts.", s.morning_brief_enabled, null, "morning_brief_enabled"), toggle("Speak up now and then", "A short check-in after a long silence.", s.proactive_enabled, null, "proactive_enabled")),
-      block("Appearance", h("div", { class: "form" }, h("div", {}, h("label", { htmlFor: "theme" }, "Theme"), h("select", { id: "theme", onchange: (e) => { localStorage.setItem("rose_theme", e.target.value); applyTheme(); } }, [["auto", "Match this device"], ["light", "Light"], ["dark", "Dark"]].map(([v, t]) => h("option", { value: v, selected: v === theme }, t)))))),
+      block("Appearance", h("div", { class: "form" }, h("div", {}, h("label", { htmlFor: "theme" }, "Theme"), h("select", { id: "theme", onchange: (e) => { localStorage.setItem("rose_theme", e.target.value); applyTheme(); } }, [["dark", "Dark"], ["light", "Light"], ["auto", "Match this device"]].map(([v, t]) => h("option", { value: v, selected: v === theme }, t)))))),
       block("Phones", h("p", { class: "hint" }, "Use ROSE from a phone on the same Wi-Fi. Your phone will warn about the certificate once, because this computer made it."),
         h("div", { class: "row" }, h("button", { onclick: async () => {
           const r = await api("/api/remote", { method: "POST" });
@@ -460,9 +589,15 @@ const views = {
 };
 
 let current = "chat";
+function engineLabel() {
+  if (!engine || engine.ok === false) return [];
+  if (engine.mode === "gemini") return [h("b", {}, "Using Google Gemini"), "Requests go to the cloud"];
+  if (!engine.model_online) return [h("b", {}, "Model not running"), "See Settings"];
+  return [h("b", {}, engine.cloud ? "Using a hosted model" : "Private, on this computer"), engine.cloud ? `${engine.model}. Requests go to the cloud` : engine.model];
+}
 function drawNav() {
   $("nav").replaceChildren(brand, ...Object.entries(views).map(([id, v]) => h("button", { onclick: () => show(id), ...(id === current ? { "aria-current": "page" } : {}) }, v.name, id === "approvals" && pending.length ? h("span", { class: "count" }, pending.length) : null)),
-    h("p", { class: "engine" }, ...(engine && engine.ok !== false ? [h("b", {}, engine.mode === "gemini" ? "Using Google Gemini" : engine.model_online ? "Private, on this computer" : "Model not running"), engine.mode === "gemini" ? "Requests go to the cloud" : engine.model_online ? engine.model : "See Settings"] : [])));
+    h("p", { class: "engine" }, ...engineLabel()));
 }
 async function show(id, move = true) {
   if (!views[id]) id = "chat";
@@ -476,23 +611,28 @@ async function show(id, move = true) {
   $("view").replaceChildren(el);
   $("view").scrollTop = move ? 0 : top;
   views[id].after?.();
+  place();
+  if (move && !reduced) el.animate([{ transform: "perspective(70rem) rotateX(7deg) translate3d(0,1.6rem,-7rem)", opacity: 0 }, { transform: "none", opacity: 1 }], { duration: 420, easing: "cubic-bezier(.2,.8,.2,1)" });
   if (reduced) requestAnimationFrame(animate);
   if (move) $("view").focus({ preventScroll: true });
   if (move) refreshPending();
 }
 function applyTheme() {
   const t = localStorage.getItem("rose_theme");
-  if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
+  if (t === "auto") delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t === "light" ? "light" : "dark";
+  scene?.theme();
 }
 
 const brand = h("div", { class: "brand" }, roseCanvas(), "ROSE");
 applyTheme();
-addEventListener("popstate", () => show(location.hash.slice(1), false));
+addEventListener("popstate", () => void show(location.hash.slice(1), false));
+matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => scene?.theme());
 (async () => {
   if (!token && !(await resume())) return;
   drawNav();
   requestAnimationFrame(animate);
   connect();
+  void start3d();
   await show(location.hash.slice(1) || "chat", false);
   setInterval(refreshEngine, 60000);
   navigator.serviceWorker?.register("/sw.js").catch(() => {});
