@@ -62,7 +62,11 @@ Agents: only build items under "Core roadmap." Items under "Proposed additions" 
 - [x] Security audit pass on Tier 2/3 code paths (ref: actions/security_broker.py)
 - [x] Latency optimization (streaming TTS, sentence-boundary chunking)
 - [x] Resource/thermal monitoring dashboard with telemetry alerts (ref: Mark-L)
-- [x] Agent execution trace logging & DSPy optimization loop (ref: actions/trace_logger.py)
+- [x] Agent execution trace logging and training-example export (ref: actions/trace_logger.py)
+- [x] One SQLite database for conversations, requests, steps, audit and documents, with import of the old JSON files (ref: memory/db.py)
+- [x] Past conversations: search, reopen, delete, and carry on after a restart (ref: memory/conversations.py)
+- [x] Request history with steps, a problem filter and an app log on the Activity page (ref: dashboard, core/logs.py)
+- [x] Agent loop guards: stop button, repeated calls, unreadable arguments, skill tools (ref: core/local_orchestrator.py)
 - [x] OS startup registration (auto-start on boot) (ref: actions/startup_manager.py)
 
 ## Proposed additions (not yet approved — confirm with user before building)

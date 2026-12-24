@@ -12,6 +12,7 @@ Before making any code or documentation changes, every agent MUST:
    - `STANDARDS.md` — coding conventions, Tier 0–3 security broker rules, and commit format.
    - `LOGS.md` — check **Active Agent Locks** and recent handoffs so you do not collide with another agent.
    - `PROGRESS.md` — read the last 2–3 session entries for architectural context.
+   - `docs/ARCHITECTURE.md` — how the parts fit together and where each kind of change belongs.
    - `FEATURES.md` & `GAP_ANALYSIS.md` — verify roadmap scope and avoid duplicating completed work.
 2. **Inspect workspace state**:
    - Run `git status` and `git log -n 5 --oneline` to verify the current branch and ensure no uncommitted work from another agent is overwritten.
@@ -23,7 +24,7 @@ Before making any code or documentation changes, every agent MUST:
 ## 2. Operating Rules for All Agents
 
 1. **Security Broker is Mandatory**: Never bypass `actions/security_broker.py` for any Tier 2/3 actions (file deletion, destructive writes, system modifications, financial actions, purchasing). New tools default to the highest plausible tier until explicitly downgraded in human review.
-2. **Local-First Default**: Prioritize local inference (Ollama / llama.cpp / exo), local storage (LanceDB / JSON), local STT/TTS (`faster-whisper` / Kokoro), and offline execution over cloud dependencies.
+2. **Local-First Default**: Prioritize local inference (Ollama / llama.cpp / exo), local storage (SQLite / JSON), local STT/TTS (`faster-whisper` / Kokoro), and offline execution over cloud dependencies.
 3. **Dependency Sandboxing**: Test any new unvetted dependency in isolation (`sandboxes/` or a disposable venv) before adding it to `requirements.txt` or the primary environment.
 4. **Preserve Documentation Integrity**: Update `LOGS.md` on every task/handoff, append to `PROGRESS.md` at session end, and update `FEATURES.md`, `STANDARDS.md`, `GAP_ANALYSIS.md`, or `readme.md` whenever architecture or capabilities change.
 5. **No Secrets in Git**: Never hardcode or commit API keys, tokens, OTPs, or credentials. Use environment variables or git-ignored local files (`config/api_keys.json`).
@@ -49,6 +50,7 @@ The following files are touched frequently and are high-risk for merge conflicts
 - `ui.py`
 - `actions/security_broker.py`
 - `dashboard/server.py` and `dashboard/static/app.html`
+- `core/local_orchestrator.py` and `memory/db.py`
 - `run_tests.py`
 
 **Rules for Hot Files:**
@@ -73,7 +75,8 @@ When finishing a task—or stopping partway due to a blocker:
 | **TTS** | Kokoro runtime | `core/tts.py`; XTTS v2 cloning planned |
 | **LLM Inference** | Ollama / llama.cpp / exo cluster | Local model serving (4x M5 cluster or local GPU) + Gemini fallback (`core/llm_client.py`) |
 | **Skills & Tool Standard** | `agentskills.io` standard *(updated from bespoke)* | Interoperable skill definitions compatible with OpenJarvis / Hermes / OpenClaw catalogs (`skills/`) |
-| **RAG** | BM25 + optional Ollama embeddings | JSON index (`actions/local_rag.py`); LanceDB was never used |
+| **Storage** | SQLite (`memory/db.py`, `memory/rose.db`) | Conversations, runs, steps, audit, documents. Change the schema only by appending to `_MIGRATIONS` |
+| **RAG** | SQLite FTS5 (BM25) + optional Ollama embeddings | `actions/local_rag.py`; LanceDB was never used |
 | **OCR** | Tesseract today (`actions/ocr.py`); PaddleOCR + Surya planned | Local document & screen text extraction |
 | **Vision / Screen Analysis** | Qwen2.5-VL | Local vision-language model (read-and-display only) |
 | **Developer Agents** | Aider / OpenHands | Git-native diffs and sandboxed coding (`actions/dev_agent.py`) |
@@ -94,7 +97,8 @@ When finishing a task—or stopping partway due to a blocker:
 | `rose_platform/` | Cross-platform OS adapters (`windows/`, `linux/`, `macos/`) and hardware capability probes |
 | `connectors/` | External/local data connectors (Gmail, calendar, Slack, Telegram, WhatsApp, Obsidian, RSS, etc.) |
 | `dashboard/` | FastAPI Web HUD backend (`server.py`) and frontend (`static/app.html`) |
-| `memory/` | Persistent long-term memory store and manager |
+| `memory/` | Database (`db.py`), saved conversations, long-term facts, config reader and writer |
+| `docs/ARCHITECTURE.md` | How a request flows, the database, and where to change things. Read it before touching `core/` or `memory/` |
 | `sandboxes/` | Isolated execution workspaces and dry-run test projects |
 | `AGENTS.md`, `LOGS.md`, `PROGRESS.md`, `STANDARDS.md`, `CLAUDE.md` | Multi-agent governance, live locks, handoffs, session history, and engineering standards |
 

@@ -1,6 +1,29 @@
-<p align="center"><img src="docs/images/banner.svg" alt="ROSE: a personal assistant that lives on your computer, learns how you work, and asks before it acts." width="100%"></p>
+<div align="center">
 
-ROSE is a desktop assistant you can talk or type to. It writes text and code, uses your apps and files, and shows a 3D rose that opens and moves with your voice. It runs on your own computer with [Ollama](https://ollama.com) and picks up your preferences over time. Anything that deletes, sends, runs code or spends waits for your approval.
+<img src="docs/images/banner.svg" alt="ROSE: a personal assistant that lives on your computer, learns how you work, and asks before it acts." width="100%">
+
+<br><br>
+
+<img src="https://img.shields.io/badge/Python-3.11+-ff7d9c?style=for-the-badge&logo=python&logoColor=white&labelColor=0b211b" alt="Python: 3.11+">
+<img src="https://img.shields.io/badge/Ollama-local_AI-ff7d9c?style=for-the-badge&logo=ollama&logoColor=white&labelColor=0b211b" alt="Ollama: local AI">
+<img src="https://img.shields.io/badge/SQLite-on_your_disk-ff7d9c?style=for-the-badge&logo=sqlite&logoColor=white&labelColor=0b211b" alt="SQLite: on your disk">
+<img src="https://img.shields.io/badge/Three.js-3D_dashboard-ff7d9c?style=for-the-badge&logo=threedotjs&logoColor=white&labelColor=0b211b" alt="Three.js: 3D dashboard">
+
+<br>
+
+**An AI assistant that runs on your own computer.**<br>
+Talk or type. It writes text and code, uses your apps and files, learns how you like things,<br>
+and waits for your **yes** before anything risky.
+
+[Get started](#get-started) · [Features](#what-it-does) · [How it works](#how-it-works) · [Skills](#skills-and-learning) · [How we built it](#how-we-built-it) · [Architecture](docs/ARCHITECTURE.md)
+
+<br>
+
+<img src="docs/images/terminal.svg" alt="ROSE loads a skill, reads the code, asks before editing, runs the tests and reports back" width="92%">
+
+</div>
+
+<br>
 
 <p align="center"><img src="docs/images/demo.gif" alt="Asking ROSE to fix a failing test, approving the change, and seeing the tests pass" width="760"></p>
 <p align="center"><sub>The real dashboard, recorded with scripted model replies. Your answers depend on the model you choose.</sub></p>
@@ -68,29 +91,136 @@ Speech is recognised on your computer and isn't stored.
 
 ## What it does
 
-| | |
-|---|---|
-| **Talk or type** | Local speech recognition (faster-whisper) and speech (Kokoro), with an optional wake phrase |
-| **Use your computer** | Open apps, manage files, change volume and brightness, control the browser, read text on screen |
-| **Research** | Search the web, read the pages and answer with sources |
-| **Remember** | Facts about you, and answers from your own documents |
-| **Automate** | Scheduled requests, topic watching, reminders and a morning briefing |
-| **Connect** | Gmail, calendar, Notion, Slack, Telegram, WhatsApp, RSS, Obsidian, Home Assistant and MCP tool servers |
-| **Code** | Read, write, edit and run code in a folder you choose |
-| **Write** | Letters, essays, emails and documents |
-| **Tinker** | Identify ESP32, Arduino and Raspberry Pi boards, keep notes on them and generate starter code |
-| **Tune** | Suggest which local model suits your hardware, and what to close when memory runs low |
-| **Shop** | Keep a cart and open the product pages. You always pay yourself |
+<table>
+<tr>
+<td width="50%" valign="top">
+
+**🎙️ Talk or type**<br>
+Speech is recognised on your computer. Dictate into the message box, or have a spoken conversation.
+
+</td>
+<td width="50%" valign="top">
+
+**💻 Writes and runs code**<br>
+Works in a folder you choose: reads, edits, runs the tests and fixes what fails.
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+**🖥️ Uses your computer**<br>
+Opens apps, manages files, changes volume and brightness, controls the browser, reads text on screen.
+
+</td>
+<td width="50%" valign="top">
+
+**🔎 Researches**<br>
+Searches the web, reads the pages and answers with sources.
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+**🧠 Remembers**<br>
+Facts about you, past conversations, and answers from your own documents.
+
+</td>
+<td width="50%" valign="top">
+
+**📚 Follows skills**<br>
+Fourteen step-by-step guides are included. Add your own, or let it draft one from finished work.
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+**⏰ Automates**<br>
+Scheduled requests, topic watching, reminders and a morning briefing.
+
+</td>
+<td width="50%" valign="top">
+
+**🔌 Connects**<br>
+Gmail, calendar, Notion, Slack, Telegram, WhatsApp, RSS, Obsidian, Home Assistant and MCP tool servers.
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+**🛡️ Asks first**<br>
+Deleting, sending, overwriting, running code and spending all wait for you.
+
+</td>
+<td width="50%" valign="top">
+
+**🧾 Shows its work**<br>
+Every request is listed with each step, how long it took and what failed.
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+**✍️ Writes**<br>
+Letters, essays, emails and documents, in your tone.
+
+</td>
+<td width="50%" valign="top">
+
+**🔧 Tinkers**<br>
+Identifies ESP32, Arduino and Raspberry Pi boards, writes starter code, and suggests a model that suits your hardware.
+
+</td>
+</tr>
+</table>
+
+## How it works
+
+<p align="center"><img src="docs/images/flow.svg" alt="A request goes from you to the plan, the security broker, the tool and the answer. Risky steps wait for you, and results go back to ROSE until the task is done." width="100%"></p>
+
+1. **You ask.** Simple commands such as "open Spotify" run at once, without the model.
+2. **ROSE plans.** It gets your preferences, the conversation so far, and only the tools that fit. If a skill suits the request, it is pointed out.
+3. **The broker checks.** Every tool call gets a risk level. Low risk runs. High risk waits for you.
+4. **The tool runs,** and the result goes back to ROSE. Steps 2 to 4 repeat until the task is finished, for up to 16 rounds.
+5. **ROSE answers.** The request and its steps are saved, so you can see what happened.
+
+It also watches itself. If the model repeats the same call, ROSE stops it. If a call arrives garbled, it is sent back and never guessed at. **Stop** ends the answer and skips any steps still waiting to run.
+
+### See what it did
+
+<p align="center"><img src="docs/images/activity.gif" alt="The Activity page: opening a request, reading one of its steps, then searching past conversations and reopening one" width="760"></p>
+
+The **Activity** page lists your requests with their steps, and lets you show only the ones with problems. You can search past conversations and pick one up again. ROSE remembers the chat after a restart.
+
+### The parts
+
+<p align="center"><img src="docs/images/architecture.svg" alt="Five layers: where you talk, the agent, the single gate, the tools, and what ROSE keeps on your disk" width="100%"></p>
+
+### What it stores
+
+<p align="center"><img src="docs/images/database.svg" alt="Tables in rose.db: conversations hold messages, runs hold steps, sources hold chunks, and audit holds every security decision" width="100%"></p>
+
+Everything that grows lives in one SQLite file, `memory/rose.db`. Files from earlier versions are imported the first time you start, and kept with `.imported` at the end of their name. Delete those once you are happy with the result. [ARCHITECTURE.md](docs/ARCHITECTURE.md) has the details.
 
 ## Skills and learning
 
-Skills are plain `SKILL.md` files: a name, when to use it, and the steps. ROSE sees the list, loads the one that matches your request and follows it. Eight are included, among them deep research, debugging, study coaching and planning your day. Add your own on the Skills page or in `skills/learned/<name>/SKILL.md`.
+A skill is a plain `SKILL.md` file: a name, when to use it, and the steps. ROSE sees the list, loads the one that matches your request, and gets the tools that skill needs.
+
+| For code | For everything else |
+|---|---|
+| `build-app` `debug-code` `write-tests` `review-code` `explain-code` `refactor-code` | `deep-research` `write-document` `summarize-document` `meeting-notes` `study-coach` `plan-my-day` `organize-files` `automate-routine` |
+
+Add your own on the Skills page or in `skills/learned/<name>/SKILL.md`. Skills written for other assistants in the same format work too, if they don't rely on that assistant's own tools.
 
 ROSE learns in three ways:
 
 - **Your preferences.** Say "from now on, keep it short" and it saves a rule it follows in every later chat.
 - **New skills.** After a task with several steps, it can draft a reusable skill. You approve it first.
-- **What works.** It tracks which tools succeed and fail.
+- **What works.** When a tool keeps failing, ROSE is told to try another way.
 
 You can read and delete everything it has learned. This guides the model through its instructions; it does not retrain the model.
 
@@ -107,7 +237,7 @@ You can read and delete everything it has learned. This guides the model through
 
 The model can't approve its own actions. Requests expire after 15 minutes.
 
-**Privacy.** In local mode your voice, chats and files stay on your computer, unless you connect a hosted model. Web search, weather, connected accounts and the optional Edge voice do contact their services. Gemini mode sends your voice and requests to Google.
+**Privacy.** In local mode your voice, chats and files stay on your computer, unless you connect a hosted model. Deleting a conversation also deletes its requests and steps. The approval log is kept. Web search, weather, connected accounts and the optional Edge voice do contact their services. Gemini mode sends your voice and requests to Google.
 
 ## Use it from your phone
 
@@ -118,6 +248,21 @@ In Settings, choose **Connect a phone** and scan the code. Your phone needs to b
 Each code works once. Until you connect a phone, ROSE only listens on your own computer.
 
 <br clear="right">
+
+## How we built it
+
+<p align="center"><img src="docs/images/journey.svg" alt="How ROSE was built: idea, first build, teamwork, rebuild, coding, memory" width="100%"></p>
+
+ROSE is built by people and several AI coding agents in one repository.
+
+1. **Idea.** We wrote the vision, the safety tiers and the roadmap before any code.
+2. **First build.** Voice, tools, a desktop window and the first dashboard.
+3. **Teamwork.** Several agents were changing the same files, so we added [AGENTS.md](AGENTS.md) for the rules and [LOGS.md](LOGS.md) for claims and handoffs.
+4. **Rebuild.** Some features turned out to be placeholders. We replaced them with working ones, sent every tool through one gate, and added real tests.
+5. **Coding.** ROSE learned to write, edit and run code, take dictation, and install itself.
+6. **Memory.** Scattered log files became one database, the agent loop learned to stop and recover, and the skills library grew.
+
+Each change follows the same steps: read the logs, claim the files, build, run the tests, try it in the running app, then write down what was done and what wasn't tested. [PROGRESS.md](PROGRESS.md) has every session.
 
 ## For developers
 
@@ -133,14 +278,15 @@ The tests use temporary files and mocked services. They do not cover microphones
 ```text
 main.py          starts everything
 ui.py            desktop window
-core/            conversation loop, tool dispatcher, skills, learning, speech
+core/            agent loop, tool dispatcher, skills, learning, speech, logs
 actions/         the tools, and security_broker.py which gates them
 connectors/      accounts ROSE can read
 dashboard/       web server and pages
+memory/          database, conversations, facts about you, settings
 skills/          SKILL.md library and Python skills
 ```
 
-Every tool call goes through `ToolDispatcher` and then the security broker. To add a tool, declare it in `core/tool_declarations.py`, map it in `core/tool_dispatcher.py` and give it a tier in `actions/security_broker.py`. See [STANDARDS.md](STANDARDS.md) for the rules and [FEATURES.md](FEATURES.md) for the roadmap.
+Every tool call goes through `ToolDispatcher` and then the security broker. To add a tool, declare it in `core/tool_declarations.py`, map it in `core/tool_dispatcher.py` and give it a tier in `actions/security_broker.py`. See [ARCHITECTURE.md](docs/ARCHITECTURE.md) for how it fits together, [STANDARDS.md](STANDARDS.md) for the rules and [FEATURES.md](FEATURES.md) for the roadmap.
 
 AI agents and people work on this repository together. Read [AGENTS.md](AGENTS.md) first, and claim files in [LOGS.md](LOGS.md) before editing them.
 

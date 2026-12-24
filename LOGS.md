@@ -86,3 +86,15 @@ Copy and append this template under **Agent Activity Log** (newest entries at th
   - `dashboard/static/vendor/three.js` is a trimmed Three.js r188 bundle. Export more names from it before using them in `scene.js`.
   - New files the server should serve must be listed in `_STATIC` in `dashboard/server.py`.
 - **Handoff / Next Step:** Try it with a real model, microphone, Windows and macOS.
+
+### [2026-12-24 13:10 UTC] — Claude Code — Database, agent loop, skills, logs, architecture docs
+- **Branch / Commit:** `main`, pushed directly at the user's request
+- **Scope:** `memory/rose.db` replaces the trace, audit and document-index JSON files. Saved conversations, request history, app log and a Stop button. Agent loop fixes. Six new skills and a rewritten `debug-code`. Animated readme and `docs/ARCHITECTURE.md`.
+- **Files Touched:** `memory/`, `actions/trace_logger.py`, `actions/security_broker.py`, `actions/local_rag.py`, `actions/background_monitor.py`, `core/`, `dashboard/`, `main.py`, `skills/library/`, `tests/`, project docs
+- **Verification:** `python run_tests.py`, 153 passed; browser run with a scripted model: a coding task over two approvals, Stop, a killed process and restart, search and reopen
+- **Decisions / Gotchas:**
+  - Bugs fixed: Stop did not skip queued tool calls; unreadable tool arguments ran as empty ones; a damaged `long_term.json` was overwritten; two memory writes could lose data when they overlapped.
+  - Old JSON files are renamed to `*.imported`, not deleted.
+  - Any new per-request data belongs in a migration in `memory/db.py`, not a new JSON file.
+  - A tool name in backticks inside a `SKILL.md` is offered to the model when that skill loads. A test checks that the names exist.
+- **Handoff / Next Step:** Try the skill suggestions with real small models and adjust `match_skill()` if they fire too often.

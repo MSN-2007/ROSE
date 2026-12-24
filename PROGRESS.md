@@ -305,3 +305,19 @@
 - Three.js is bundled in the repository so the dashboard works offline.
 **Open questions / blockers:** none
 **Next recommended task:** Try the coding loop with real local models and tune the prompt for the small ones.
+
+---
+
+## Session 9 — 2026-12-24 — Claude Code
+
+**Worked on:** Storage, agent loop, skills, logs, and documentation of the architecture and process.
+**Status change:** Database, past conversations, request history, app log, loop guards: `[ ] -> [x]`.
+**Files touched:** `memory/`, `actions/`, `core/`, `dashboard/`, `main.py`, `skills/library/`, `tests/`, `docs/`, `readme.md`, `AGENTS.md`, `FEATURES.md`, `VISION.md`, `LOGS.md`
+**Tests:** `python run_tests.py`, 153 passed. Browser run against a scripted model, including a killed process and a restart. Not tried: a real model, Windows, macOS.
+**Decisions/assumptions made:**
+- SQLite from the standard library, so there is no new dependency. Small files a person may want to read stay JSON.
+- Chat text is kept out of the log file, so deleting a conversation removes it.
+- A run continues under the same record after an approval.
+- Failing tools are named in the prompt without their error text, which can come from web pages.
+**Open questions / blockers:** SonarCloud's quality gate fails on `main`.
+**Next recommended task:** Run it with a real local model and measure how often it picks the right skill.

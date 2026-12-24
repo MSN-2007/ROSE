@@ -15,7 +15,7 @@ Rose is not one program — it's an orchestrator with four surrounding systems:
 - **Orchestrator** — routes voice/text intent, decides whether a fast local model or the full reasoning model is needed, calls tools.
 - **Security broker** — sits between the orchestrator and every tool call. Classifies each action by tier (see `STANDARDS.md`) and gates anything destructive, financial, or irreversible behind an explicit confirmation — a push notification, a voice "approve," a tap. This is the one piece that was missing from the earliest draft of this idea and is now treated as core, not optional.
 - **Tool registry** — shell/file access, browser automation, Home Assistant control, purchase automation, coding agents (Aider/OpenHands), image generation.
-- **Memory layer** — local RAG over your files (LanceDB), a self-learning skill library (recurring multi-step tasks get saved as reusable skill recipes), and structured habit/preference memory.
+- **Memory layer** — one local SQLite database for conversations, activity and search over your files (see `docs/ARCHITECTURE.md`), a self-learning skill library (recurring multi-step tasks get saved as reusable skill recipes), and structured habit/preference memory.
 
 The mobile app connects to the orchestrator over WebSocket — locally on the home LAN, or through Tailscale when away. The `exo`-pooled 4x M5 cluster gives the orchestrator access to a much larger reasoning model than any single laptop could run.
 

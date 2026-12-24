@@ -1,0 +1,159 @@
+# How ROSE is put together
+
+<p align="center"><img src="images/architecture.svg" alt="Five layers: where you talk, the agent, the single gate, the tools, and what ROSE keeps on your disk" width="100%"></p>
+
+ROSE is one Python program. `main.py` starts it and connects the parts. The language model runs separately, in Ollama or on a server you choose.
+
+## One request, start to finish
+
+<p align="center"><img src="images/flow.svg" alt="The path of a request: you ask, ROSE plans, the broker checks, the tool runs, ROSE answers" width="100%"></p>
+
+```mermaid
+sequenceDiagram
+    actor You
+    participant ROSE as Agent loop
+    participant Model
+    participant Gate as Dispatcher and broker
+    participant Tool
+    participant DB as rose.db
+    You->>ROSE: Fix the failing test
+    ROSE->>DB: start a run
+    ROSE->>Model: prompt, history, matching tools
+    Model->>ROSE: read calc.py
+    ROSE->>Gate: read_code (tier 0)
+    Gate->>Tool: runs at once
+    Tool-->>Model: file contents
+    Tool->>DB: save the step
+    Model->>ROSE: edit calc.py
+    ROSE->>Gate: edit_code (tier 2)
+    Gate-->>You: shows the exact change
+    Note over ROSE,DB: the run is marked waiting
+    You->>Gate: Approve
+    Gate->>Tool: runs once
+    Tool->>DB: save the step in the same run
+    ROSE->>Model: here is the result, carry on
+    Model-->>You: what changed and what was tested
+    ROSE->>DB: finish the run
+```
+
+| Step | File | What happens |
+|---|---|---|
+| Input | `main.py`, `submit()` | Text, voice, dashboard and scheduled requests all arrive here |
+| Quick commands | `core/fast_intents.py` | "Open Spotify" or "volume 40" skip the model |
+| Prompt | `core/prompting.py` | Adds the date, facts about you, learned rules, the skill list and tools that keep failing |
+| Tool choice | `core/prompting.py`, `select_tools()` | Offers at most 16 tools, because small models get lost with more |
+| Agent loop | `core/local_orchestrator.py` | Asks the model, runs its tool calls, returns the results, up to 16 rounds |
+| Gate | `core/tool_dispatcher.py`, `actions/security_broker.py` | Every call gets a tier. Tiers 2 and 3 wait for you |
+| Record | `actions/trace_logger.py` | Saves the request and each step |
+
+In Gemini mode, Google's live model replaces the agent loop. Tools still go through the same gate.
+
+### What the loop guards against
+
+| Problem | What ROSE does |
+|---|---|
+| The model repeats one call | The third identical call in a row is refused. If it insists, it has to answer without tools |
+| Tool arguments are not valid JSON | Nothing runs. The model is told to send them again |
+| You press Stop | Remaining calls are skipped and the run is marked stopped |
+| A skill needs a tool that wasn't offered | Loading the skill adds the tools it names |
+| A long task fills the model's memory | Older tool results are shortened, and your request always stays |
+| ROSE closes while a step waits | The step is dropped, never run later. The run is marked stopped |
+
+## The gate
+
+Models never call a tool directly. `ToolDispatcher.run()` is the only way in, and it always asks the security broker.
+
+| Tier | Examples | What happens |
+|---|---|---|
+| 0 | Search, read, list | Runs |
+| 1 | Open an app, create a file | Runs |
+| 2 | Overwrite, delete, send, run a command | Waits for you, with a preview |
+| 3 | Checkout | Waits for you, every time |
+
+Every decision goes in the audit log. Approvals expire after 15 minutes. A tool without a tier counts as tier 2.
+
+## The database
+
+<p align="center"><img src="images/database.svg" alt="Tables in rose.db and how they relate" width="100%"></p>
+
+`memory/db.py` owns `memory/rose.db`, a SQLite file.
+
+```mermaid
+erDiagram
+    conversations ||--o{ messages : holds
+    conversations ||--o{ runs : "asked in"
+    runs ||--o{ steps : takes
+    sources ||--o{ chunks : "split into"
+    chunks ||--|| chunks_fts : "indexed by"
+    audit {
+        text action_id
+        json entry
+    }
+    runs {
+        text request
+        text status
+        text skill
+        real seconds
+    }
+    steps {
+        text tool_name
+        json parameters
+        text result
+        text status
+    }
+```
+
+**Why it changed.** The step log and the approval log were JSON files that were read and rewritten in full for every tool call. The document index was one large JSON file held in memory. Conversations were lost when ROSE closed.
+
+- **Safe writes.** Each change is a transaction: it is saved completely or not at all.
+- **Fast document search.** SQLite's full-text index ranks results and matches word endings, so "rose" finds "roses". With an `embed_model` set, ROSE also searches by meaning.
+- **Indexing again is quick.** Only files that changed are read. Deleted files drop out.
+- **Damage is contained.** A database that can't be read is moved aside and a new one is started.
+- **Deleting means deleting.** Removing a conversation also removes its requests and steps, and the space is overwritten. The audit log is kept separately.
+- **It doesn't grow for ever.** The newest 3,000 requests, 15,000 steps, 5,000 audit entries and 1,000 conversations are kept.
+- **Schema changes** are numbered steps in `_MIGRATIONS`. Add a step at the end; never edit an old one.
+
+These stay as separate files:
+
+| File | Why |
+|---|---|
+| `config/api_keys.json` | Settings and keys. Never leaves your computer through Git |
+| `memory/long_term.json` | Facts about you, small enough to read yourself |
+| `memory/lessons.json` | Rules it has learned |
+| `memory/scheduled_tasks.json` | Your automations |
+| `memory/model_telemetry.db` | Token counts and speed, without any text |
+| `logs/rose.log` | Errors and events, 3 MB at most, with keys masked. Descriptions and output of steps you approved can appear here. Chat messages are not copied to it |
+
+## Skills and learning
+
+```mermaid
+flowchart LR
+    A[Request] --> B{Does a skill fit?}
+    B -- yes --> C[Load its steps and tools]
+    B -- no --> D[Plan from scratch]
+    C --> E[Do the work]
+    D --> E
+    E --> F{Three or more steps, all worked?}
+    F -- yes --> G[Draft a skill]
+    G --> H{You approve?}
+    H -- yes --> I[(skills/learned)]
+    I --> B
+```
+
+- `core/agent_skills.py` reads `SKILL.md` files. Only names and descriptions go in the prompt. The full text loads when it is needed.
+- `core/learning.py` turns corrections into rules. It reads only your own words, never web pages or files, so those can't plant instructions.
+- Tools that failed in most of their recent calls are named in the prompt until they work again.
+
+## Where to change things
+
+| To | Do this |
+|---|---|
+| Add a tool | Declare it in `core/tool_declarations.py`, map it in `core/tool_dispatcher.py`, give it a tier in `actions/security_broker.py`, and test that it waits when it should |
+| Add a skill | Create `skills/library/<name>/SKILL.md`. Write tool names in backticks so they are offered with it |
+| Store something new | Add a migration in `memory/db.py`, and use `get_db().write()` |
+| Log something | `logging.getLogger(__name__)`. It reaches `logs/rose.log` by itself |
+| Add a page | Add a view in `dashboard/static/app.js` and its API in `dashboard/server.py` |
+
+## What the tests don't cover
+
+`python run_tests.py` uses temporary files and stand-ins for every outside service. It does not test real language models, microphones, speakers, accounts, Windows or macOS.
