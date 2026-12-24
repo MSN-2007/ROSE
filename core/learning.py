@@ -164,3 +164,31 @@ def learn_lesson(parameters: dict, player=None) -> str:
     """Tool wrapper: the model records a preference the user just stated."""
     lesson = add_lesson(str(parameters.get("lesson", "")))
     return f"Learned: {lesson['text']}" if lesson else "There was nothing to learn there."
+
+
+# ── Self-Improving Skill Engine Hooks ────────────────────────────────────────
+
+def record_skill_outcome(
+    skill_name: str,
+    success: bool,
+    latency_ms: float = 0.0,
+    error: str = "",
+    context: str = "",
+) -> dict[str, Any]:
+    """Record a skill run in the self-improvement telemetry store when learning is enabled."""
+    if not learning_enabled():
+        return {"skill_name": skill_name, "skipped": True, "reason": "learning_disabled"}
+    from core.self_improvement import record_skill_run
+    return record_skill_run(
+        skill_name=skill_name,
+        success=success,
+        latency_ms=latency_ms,
+        error=error,
+        context=context,
+    )
+
+
+def skill_health_report(now: Any = None, dry_run: bool = True) -> dict[str, Any]:
+    """Run a headless skill health audit via `core.self_improvement`."""
+    from core.self_improvement import run_improvement_cycle
+    return run_improvement_cycle(now=now, dry_run=dry_run)

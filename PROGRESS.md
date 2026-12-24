@@ -348,3 +348,32 @@
 - Failing tools are named in the prompt without their error text, which can come from web pages.
 **Open questions / blockers:** SonarCloud's quality gate fails on `main`.
 **Next recommended task:** Run it with a real local model and measure how often it picks the right skill.
+
+---
+
+## Session 11 — 2026-12-24 — Antigravity (Swarm: memory-architect, skill-improver, verifier)
+
+**Worked on:**
+1. **90-Day Conversation Auto-Pruning** (`memory/memory_manager.py`, `main.py`, `tests/test_conversation_retention.py`): Persists conversation turns in `memory/conversations.json` and auto-prunes conversations & sessions older than 90 days on startup, read/write, and daily.
+2. **Obsidian Vault Auto-Setup & Smart Search** (`connectors/obsidian_connector.py`, `actions/obsidian_tool.py`, `setup.py`, `main.py`, `tests/test_obsidian_autosetup.py`): Auto-discovers Obsidian Desktop vaults from `obsidian.json` or initializes a local vault (`Daily Notes/`, `Projects/`, `Research/`, `Welcome.md`) and upgrades search to multi-keyword relevance scoring.
+3. **4-Tier Memory Architecture & Retention Engine** (`memory/memory_architecture.py`, `memory/memory_manager.py`, `MEMORY_ARCHITECTURE.md`): Tier A (Working), Tier B (Episodic 90d), Tier C (Semantic: `identity`/`preferences` permanent, `notes`/`wishes` 180d), Tier D (Procedural: traces 30d compacted, feedback logs 90d), unified `run_memory_maintenance()` and `should_trigger_skill_update()`.
+4. **Self-Improving Skill Engine** (`core/self_improvement.py`, `core/learning.py`): `record_skill_run()`, `evaluate_skill_health()`, `propose_skill_update()` (Tier 1 draft, Tier 2 `SecurityBroker` gated live promotion), and `run_improvement_cycle()`.
+
+**Status change:**
+- Conversation 90-day auto-pruning: `[ ] -> [x]`
+- Obsidian Vault auto-setup & smart search: `[ ] -> [x]`
+- 4-Tier Memory Architecture & Retention/Pruning Engine: `[ ] -> [x]`
+- Self-Improving Skill Engine: `[ ] -> [x]`
+
+**Files touched:**
+- `memory/memory_architecture.py`, `memory/memory_manager.py`, `MEMORY_ARCHITECTURE.md`
+- `core/self_improvement.py`, `core/learning.py`
+- `connectors/obsidian_connector.py`, `actions/obsidian_tool.py`, `setup.py`, `main.py`
+- `tests/conftest.py`, `tests/test_conversation_retention.py`, `tests/test_obsidian_autosetup.py`, `tests/test_memory_architecture.py`, `tests/test_self_improvement.py`
+- `LOGS.md`, `PROGRESS.md`
+
+**Tests:** Rebased onto `11afb7a` and verified full `python run_tests.py` suite.
+**Decisions/assumptions made:**
+- All new memory, Obsidian, and self-improvement modules are 100% headless with zero `ui.py` or external package dependencies.
+**Open questions / blockers:** none
+**Next recommended task:** Wire `run_memory_maintenance()` and `run_improvement_cycle()` into ROSE's daily background loop in `main.py`.

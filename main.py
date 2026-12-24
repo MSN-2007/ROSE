@@ -40,7 +40,13 @@ from core.prompting import build_system_prompt
 from core.tool_declarations import TOOL_DECLARATIONS
 from core.tool_dispatcher import ToolDispatcher
 from memory.config_manager import cloud_allowed, get_brief_enabled, get_gemini_key, get_mode, load_api_keys
-from memory.memory_manager import load_memory, pop_last_session, save_session_summary
+from memory.memory_manager import (
+    append_conversation_turn,
+    load_memory,
+    pop_last_session,
+    prune_old_conversations,
+    save_session_summary,
+)
 
 # Gemini Live model; override with "gemini_live_model" in config/api_keys.json.
 DEFAULT_LIVE_MODEL  = "models/gemini-2.5-flash-native-audio-preview-12-2025"
@@ -756,6 +762,11 @@ class RoseApp:
 
     def _log_turn(self, user: str, reply: str) -> None:
         self._session_log += [f"User: {user}", f"{self._asst_name}: {reply}"]
+        try:
+            append_conversation_turn("user", user)
+            append_conversation_turn(self._asst_name, reply)
+        except Exception as e:
+            print(f"[Memory] Conversation log error: {e}")
 
     async def _local_briefing(self) -> None:
         from actions.briefing_engine import get_briefing_engine
@@ -785,11 +796,15 @@ class RoseApp:
             print(f"[Memory] Session summary failed: {e}")
 
     async def _run_session_saver(self) -> None:
-        """Save a summary once a conversation has gone quiet, so a crash or power-off loses little."""
+        """Save a summary once a conversation has gone quiet, and auto-prune >90-day logs daily."""
+        last_prune = time.monotonic()
         while True:
             await asyncio.sleep(60)
             if len(self._session_log) >= 4 and self._quiet_for(600):
                 await self._save_session_summary()
+            if time.monotonic() - last_prune >= 86400:
+                await asyncio.to_thread(prune_old_conversations)
+                last_prune = time.monotonic()
 
     def _quiet_for(self, seconds: float) -> bool:
         """True when nobody is talking and the user has been silent for a while."""
@@ -892,6 +907,16 @@ class RoseApp:
         except Exception as e:
             print(f"[Dashboard] Disabled: {e}")
             self._dashboard = None
+
+        # Auto-prune persisted conversations & sessions older than 90 days on startup
+        await asyncio.to_thread(prune_old_conversations)
+
+        # Auto-detect or initialize the Obsidian vault so note search works out of the box
+        try:
+            from connectors.obsidian_connector import get_obsidian_connector
+            await asyncio.to_thread(get_obsidian_connector().auto_setup_vault)
+        except Exception as e:
+            print(f"[Obsidian] Auto-setup skipped: {e}")
 
         from actions.task_scheduler import get_scheduler
         get_scheduler().set_callback(self._on_task_due)
