@@ -279,6 +279,78 @@ TOOL_DECLARATIONS = [
         }
     },
     {
+        "name": "list_code",
+        "description": "Lists the files in the user's code workspace.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "pattern": {"type": "STRING", "description": "Optional part of a name, or a pattern such as *.py"}
+            },
+            "required": []
+        }
+    },
+    {
+        "name": "read_code",
+        "description": "Reads a file in the code workspace, with line numbers.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "path": {"type": "STRING", "description": "File path inside the workspace"},
+                "start_line": {"type": "INTEGER", "description": "First line to show (default: 1)"}
+            },
+            "required": ["path"]
+        }
+    },
+    {
+        "name": "search_code",
+        "description": "Finds text in every file of the code workspace.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "query": {"type": "STRING", "description": "Text to look for"}
+            },
+            "required": ["query"]
+        }
+    },
+    {
+        "name": "write_code",
+        "description": "Creates a file in the code workspace, or replaces all of it. Use edit_code to change part of a file.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "path": {"type": "STRING", "description": "File path inside the workspace"},
+                "content": {"type": "STRING", "description": "The complete file"}
+            },
+            "required": ["path", "content"]
+        }
+    },
+    {
+        "name": "edit_code",
+        "description": "Replaces one piece of text in a workspace file. Read the file first.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "path": {"type": "STRING", "description": "File path inside the workspace"},
+                "old": {"type": "STRING", "description": "Exact text to replace, without line numbers"},
+                "new": {"type": "STRING", "description": "Text to put there"},
+                "replace_all": {"type": "BOOLEAN", "description": "Replace every occurrence"}
+            },
+            "required": ["path", "old", "new"]
+        }
+    },
+    {
+        "name": "run_command",
+        "description": "Runs a shell command in the code workspace: tests, a script, git, or installing packages.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "command": {"type": "STRING", "description": "The command"},
+                "timeout": {"type": "INTEGER", "description": "Seconds to wait (default: 120)"}
+            },
+            "required": ["command"]
+        }
+    },
+    {
         "name": "dev_agent",
         "description": "Builds complete multi-file projects from scratch: plans, writes files, runs and fixes errors.",
         "parameters": {

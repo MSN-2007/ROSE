@@ -27,7 +27,7 @@ LOG_FILE = BASE_DIR / "memory" / "security_audit.json"
 _lock = threading.RLock()
 
 PENDING_TTL_SEC = 900   # an approval nobody answers expires instead of lingering
-_SECRET_KEY = re.compile(r"pass(word)?|secret|token|api_?key|otp|cvv|card_?number|pin$", re.I)
+_SECRET_KEY = re.compile(r"(?:pass(?:word)?|secret|token|api_?key|otp|cvv|card_?number)|(?:pin$)", re.I)
 
 
 def redact(value: Any) -> Any:
@@ -67,6 +67,9 @@ class SecurityBroker:
     TOOL_TIERS: dict[str, int] = {
         # ── TIER 0: Read-only ────────────────────────────────────────────────
         "read_file":              0,
+        "list_code":              0,
+        "read_code":              0,
+        "search_code":            0,
         "system_status":          0,
         "get_system_status":      0,
         "weather_action":         0,
@@ -132,6 +135,9 @@ class SecurityBroker:
         "file_controller":        2,   # delete/move/overwrite actions
         "send_message":           2,   # external communication
         "computer_control":       2,   # mouse/keyboard automation
+        "write_code":             2,   # a new file inside the workspace → Tier 1
+        "edit_code":              2,
+        "run_command":            2,   # shell command in the workspace
         "code_helper":            2,   # write/run code
         "dev_agent":              2,   # sandboxed coding agent
         "game_updater":           2,   # modifies game files
@@ -191,7 +197,7 @@ class SecurityBroker:
             try:
                 fn(event, entry.to_dict(), result)
             except Exception as e:
-                logger.error(f"Security broker listener failed: {e}")
+                logger.exception("Security broker listener failed: %s", e)
 
     def _add_pending(self, entry: ActionLogEntry, execute_fn: Callable[[], Any] | None) -> None:
         self._expire_stale()
@@ -281,6 +287,10 @@ class SecurityBroker:
             if action in self._CONTROL_READ:
                 return 0
             return 1 if action in self._CONTROL_LIGHT else 2
+
+        if tool_name == "write_code":
+            from actions.coder import tier
+            return tier(tool_name, params)
 
         if tool_name == "code_helper":
             return 0 if action == "explain" else 2
@@ -385,8 +395,11 @@ class SecurityBroker:
                 ))
                 return {"status": "error", "error": str(e)}
 
-        # Generate interactive preview payload
-        preview = self.generate_preview(tool_name, parameters, description)
+        # Generate interactive preview payload. A call that can't work is refused before it reaches the user.
+        try:
+            preview = self.generate_preview(tool_name, parameters, description)
+        except (ValueError, OSError) as e:
+            return {"status": "error", "error": str(e)}
         spoken_summary = preview.get("spoken_summary") or f"I have prepared {description}. Please review and approve."
 
         # Tier 2 & 3 require explicit confirmation
@@ -446,6 +459,17 @@ class SecurityBroker:
                 "action": action or "form_submit",
                 "fields": fields,
                 "spoken_summary": f"I'd like to {action or 'interact'} on {url}. Please review it first.",
+            }
+
+        if tool_name in ("write_code", "edit_code", "run_command"):
+            from actions.coder import preview
+            target = params.get("path") or "a command"
+            return {
+                "type": "git_diff",
+                "title": description or tool_name,
+                "files": [str(params["path"])] if params.get("path") else [],
+                "diff": preview(tool_name, params)[:20_000],
+                "spoken_summary": f"I'd like to {'run' if tool_name == 'run_command' else 'change'} {target}. Please check it first.",
             }
 
         # 3. Code Diff / Git PR Preview

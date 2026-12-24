@@ -219,7 +219,7 @@ def check_model_available(log: Callable | None = None) -> bool:
 
 _cached_resolved_model: tuple[str, str, str] | None = None   # (url, configured model, resolved model)
 CONTEXT_TOKENS   = 8192   # Ollama's default window can cut off the prompt; override with llm_context
-MAX_REPLY_TOKENS = 1024   # tool-call JSON needs room; 150 truncated it
+MAX_REPLY_TOKENS = 4096   # a tool call can hold a whole file
 
 
 def _context_tokens() -> int:
@@ -233,7 +233,7 @@ def get_llm_settings() -> tuple[str, str]:
     """Returns (base_url, model_name). Auto-resolves to pulled Ollama models if needed."""
     global _cached_resolved_model
     cfg   = _load_config()
-    url   = cfg.get("llm_url",   _DEFAULTS["llm_url"]).rstrip("/")
+    url   = cfg.get("llm_url",   _DEFAULTS["llm_url"]).rstrip("/").removesuffix("/v1")
     model = cfg.get("llm_model", _DEFAULTS["llm_model"])
 
     if get_llm_provider() == "ollama":
@@ -267,6 +267,18 @@ def get_llm_settings() -> tuple[str, str]:
     return url, model
 
 
+def llm_headers() -> dict[str, str]:
+    """Sign-in for a hosted OpenAI-style service. The key is never sent over plain http to another machine."""
+    cfg = _load_config()
+    key, url = str(cfg.get("llm_api_key") or "").strip(), str(cfg.get("llm_url") or "")
+    return {"Authorization": f"Bearer {key}"} if key and (url.startswith("https://") or is_local_url(url)) else {}
+
+
+def is_local_url(url: str) -> bool:
+    from urllib.parse import urlparse
+    return (urlparse(url).hostname or "localhost") in ("localhost", "127.0.0.1", "::1", "0.0.0.0")
+
+
 def call_llm(
     messages: list,
     tools:    list | None = None,
@@ -293,7 +305,7 @@ def call_llm(
             payload["tools"]       = tools
             payload["tool_choice"] = "auto"
         try:
-            resp = requests.post(endpoint, json=payload, timeout=timeout)
+            resp = requests.post(endpoint, json=payload, timeout=timeout, headers=llm_headers())
             resp.raise_for_status()
             choice = resp.json().get("choices", [{}])[0]
             msg    = choice.get("message", {})
@@ -392,7 +404,7 @@ def call_llm_text(
         oa_messages: list[dict] = [{"role": "system", "content": system}] if system else []
         oa_messages.append({"role": "user", "content": content})
         try:
-            resp = requests.post(f"{url}/v1/chat/completions", timeout=timeout,
+            resp = requests.post(f"{url}/v1/chat/completions", timeout=timeout, headers=llm_headers(),
                                  json={"model": m, "messages": oa_messages, "stream": False, "max_tokens": 4096})
             resp.raise_for_status()
             return (resp.json()["choices"][0]["message"].get("content") or "").strip()
@@ -476,7 +488,7 @@ def _stream_openai(
         payload["tool_choice"] = "auto"
 
     try:
-        with requests.post(endpoint, json=payload, timeout=timeout, stream=True) as resp:
+        with requests.post(endpoint, json=payload, timeout=timeout, stream=True, headers=llm_headers()) as resp:
             resp.raise_for_status()
             full_content = ""
             buf          = ""
@@ -562,7 +574,7 @@ def _stream_openai(
     except requests.exceptions.Timeout:
         raise RuntimeError("OpenAI-compatible stream timed out.")
     except requests.exceptions.HTTPError as e:
-        raise RuntimeError(f"OpenAI-compatible HTTP error: {e.response.status_code}")
+        raise RuntimeError(f"The model service refused the request ({e.response.status_code}): {e.response.text[:200]}")
     except Exception as e:
         raise RuntimeError(f"OpenAI-compatible stream failed: {e}")
 

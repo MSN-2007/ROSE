@@ -132,3 +132,38 @@ def test_upload_names_are_made_safe(local, tmp_path, monkeypatch):
     assert r["ok"] and ".." not in r["path"] and "/" not in r["name"]
     from pathlib import Path
     Path(r["path"]).unlink()
+
+
+def test_voice_to_text(local, monkeypatch):
+    import core.stt
+    heard = []
+    monkeypatch.setattr(core.stt, "transcribe", lambda audio, cfg: heard.append(len(audio)) or "hello there")
+    assert local.post("/api/transcribe", content=b"\0\1" * 1600).json() == {"ok": True, "text": "hello there"}
+    assert heard == [1600]
+    assert local.post("/api/transcribe", content=b"\0" * 2_000_000).status_code == 413
+
+
+def test_voice_to_text_says_when_it_is_missing(local, monkeypatch):
+    import core.stt
+
+    def missing(*_):
+        raise RuntimeError("Speech recognition isn't ready. Run: python setup.py")
+    monkeypatch.setattr(core.stt, "transcribe", missing)
+    assert "setup.py" in local.post("/api/transcribe", content=b"\0\1" * 1600).json()["error"]
+
+
+def test_workspace_pages(local, tmp_path):
+    folder = tmp_path / "work"
+    folder.mkdir()
+    (folder / "a.py").write_text("print(1)")
+    assert local.post("/api/workspace", json={"path": str(folder)}).json()["ok"]
+    assert local.get("/api/workspace").json()["files"] == ["a.py"]
+    assert local.get("/api/workspace/file?path=a.py").json()["text"] == "print(1)"
+    assert not local.get("/api/workspace/file?path=../api_keys.json").json()["ok"]
+
+
+def test_model_key_is_never_sent_back(local):
+    local.post("/api/settings", json={"llm_api_key": "sk-hidden"})
+    got = local.get("/api/settings")
+    assert got.json()["llm_key_set"]
+    assert "sk-hidden" not in got.text

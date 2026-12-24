@@ -30,14 +30,18 @@ def build_system_prompt() -> str:
         base = _FALLBACK
     address = (f"Call the user '{user}'." if user and user.lower() != "sir"
                else "Be direct and natural. Do not call the user 'sir'.")
+    from actions.coder import workspace
     parts = [
         f"[CURRENT DATE & TIME]\nIt is {datetime.now().astimezone():%A, %d %B %Y, %H:%M (UTC%z)}.\n",
         f"[IDENTITY]\nYour name is {name}. {address}\n",
+        f"[CODE WORKSPACE]\n{workspace()}\n",
         base, format_memory_for_prompt(load_memory()), lessons_prompt(), skills_prompt(),
     ]
     return "\n".join(p for p in parts if p)
 
 
+CODING = ("code script python javascript html css java function class bug program run error traceback test build project "
+          "app website game repository repo fix refactor debug install git commit folder api file compile approval")
 _ALWAYS = {"open_app", "web_search", "use_skill", "save_memory", "learn_lesson", "computer_settings", "file_controller"}
 _HINTS = {
     "weather_report": "weather rain temperature forecast hot cold sunny umbrella",
@@ -58,8 +62,9 @@ _HINTS = {
     "shopping_cart": "cart buy shopping order purchase checkout",
     "generate_image": "image picture draw generate art illustration",
     "ocr": "read text image screenshot screen ocr",
-    "code_helper": "code script python function bug program run error write",
-    "dev_agent": "build project app website game create repository repo code",
+    **dict.fromkeys(("write_code", "read_code", "edit_code", "run_command", "list_code", "search_code"), CODING),
+    "code_helper": "explain code",
+    "dev_agent": "scaffold",
     "run_skill": "calculate convert unit units arxiv paper bitcoin crypto speed test backup github skill",
     "list_skills": "skill skills can",
     "learn_skill": "learn teach skill new",

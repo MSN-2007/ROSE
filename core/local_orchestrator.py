@@ -18,6 +18,7 @@ from typing import Any, Awaitable, Callable
 
 import numpy as np
 
+from actions.coder import TOOLS as CODE_TOOLS
 from core import learning
 from core.fast_intents import match_fast_intent
 from core.llm_client import call_llm_stream, ensure_ollama_running, get_llm_settings
@@ -27,7 +28,7 @@ from core.wake_word import WakeGate
 
 SAMPLE_RATE = 16_000
 CHUNK_FRAMES = 1_024
-MAX_TOOL_ROUNDS = 6
+MAX_TOOL_ROUNDS = 16
 MAX_HISTORY = 24
 TOOL_RESULT_CHARS = 6_000
 
@@ -130,6 +131,13 @@ class Speaker:
                 self._on_speaking(False)
 
 
+def _shorten(messages: list[dict[str, Any]], full: int = 5) -> list[dict[str, Any]]:
+    """Cut all but the newest tool results, so a long coding task still fits the model's memory."""
+    old = [i for i, m in enumerate(messages) if m["role"] == "tool"][:-full]
+    return [{**m, "content": m["content"][:300] + " … [shortened; call the tool again if you need it]"}
+            if i in old and len(m["content"]) > 400 else m for i, m in enumerate(messages)]
+
+
 class LocalOrchestrator:
     def __init__(self, config: dict[str, Any], dispatcher: ToolDispatcher, ui: Any = None,
                  on_event: EventFn | None = None, on_turn: Callable[[str, str], None] | None = None) -> None:
@@ -148,7 +156,7 @@ class LocalOrchestrator:
         self._phone = UtteranceDetector(self._utterance)
         self._wake = WakeGate(config)
         self._speaker = Speaker(config, self._speaking_changed)
-        self._stt: Any = None
+        self._waiting: set[str] = set()   # coding steps the user has yet to approve
         self._last_reply = ""
         self.last_user_activity = time.monotonic()
         self.phone_active = False
@@ -237,24 +245,22 @@ class LocalOrchestrator:
                 self._speaker.say(reply)
             return reply
 
-        recent = [m["content"] for m in self._history[-4:] if m["role"] == "user"]
+        recent = [m["content"] for m in self._history if m["role"] == "user"][-2:]
         tools: list | None = select_tools(text, recent)
         new: list[dict[str, Any]] = [{"role": "user", "content": text}]
         system = {"role": "system", "content": build_system_prompt()}
-        spoken = ""
         for round_no in range(MAX_TOOL_ROUNDS + 1):
             if round_no == MAX_TOOL_ROUNDS:
                 tools = None   # force a final answer
-            messages = [system, *self._history, *new]
+            messages = [system, *_shorten([*self._history, *new])]
             try:
-                content, calls, said = self._stream(messages, tools, speak)
+                content, calls = self._stream(messages, tools, speak)
             except RuntimeError as e:
                 if tools and "does not support tools" in str(e):
                     tools = None
-                    content, calls, said = self._stream(messages, None, speak)
+                    content, calls = self._stream(messages, None, speak)
                 else:
                     raise
-            spoken += said
             if self._cancel.is_set():
                 self._remember(*new, {"role": "assistant", "content": (content or "") + " [interrupted]"})
                 return content or "Stopped."
@@ -278,7 +284,7 @@ class LocalOrchestrator:
                 new.append(reply_msg)
         return "I stopped after several steps without finishing."
 
-    def _stream(self, messages: list, tools: list | None, speak: bool) -> tuple[str, list, str]:
+    def _stream(self, messages: list, tools: list | None, speak: bool) -> tuple[str, list]:
         content, calls, said = "", [], ""
         from core.llm_client import get_llm_provider
         if get_llm_provider() == "openai":   # that API wants arguments as a JSON string
@@ -297,22 +303,34 @@ class LocalOrchestrator:
                     self._speaker.say(event["text"])
             elif event["type"] == "done":
                 content, calls = event["content"], event["tool_calls"]
-        return re.sub(r"<think>.*?</think>", "", content or said, flags=re.S).strip(), calls, said
+        return re.sub(r"<think>.*?</think>", "", content or said, flags=re.S).strip(), calls
 
     def _run_tool(self, name: str, args: dict[str, Any], steps: list[dict[str, Any]]) -> str:
-        self._emit({"type": "tool", "name": name, "status": "running"})
+        detail = self._dispatcher._describe(name, dict(args))[:160]
+        self._emit({"type": "tool", "name": name, "detail": detail, "status": "running"})
         result = self._dispatcher.run(name, args)
         status = self._dispatcher.last_status
+        if status == "pending" and name in CODE_TOOLS:
+            self._waiting.add(self._dispatcher.last_action_id)
         steps.append({"name": name, "args": sorted(args), "ok": status == "ok"})
-        self._emit({"type": "tool", "name": name, "status": status})
+        self._emit({"type": "tool", "name": name, "detail": detail, "status": status})
         if self._ui:
             self._ui.write_log(f"SYS: {name}: {status}")
         return result
 
     def _remember(self, *messages: dict[str, Any]) -> None:
+        """Keep whole turns, so history never starts on a stray tool result. The latest turn always stays."""
         self._history += messages
-        while len(self._history) > MAX_HISTORY or (self._history and self._history[0]["role"] != "user"):
-            self._history.pop(0)   # always start on a user message, never on a stray tool result
+        starts = [i for i, m in enumerate(self._history) if m["role"] == "user"]
+        keep = next((i for i in starts if len(self._history) - i <= MAX_HISTORY), starts[-1] if starts else 0)
+        del self._history[:keep]
+
+    def settle(self, action_id: str) -> bool:
+        """An approval was answered. True when the coding task it belongs to should carry on now."""
+        if action_id not in self._waiting:
+            return False
+        self._waiting.discard(action_id)
+        return not self._waiting
 
     def note(self, text: str) -> None:
         """Tell the model about something that happened outside a turn, such as an approved action."""
@@ -320,6 +338,7 @@ class LocalOrchestrator:
                        {"role": "assistant", "content": "Noted."})
 
     def reset(self) -> None:
+        self._waiting.clear()
         self._history.clear()
         self._last_reply = ""
 
@@ -345,10 +364,8 @@ class LocalOrchestrator:
             self._phone.feed(np.frombuffer(usable, dtype="<i2").astype(np.float32) / 32768.0)
 
     def _transcribe(self, audio: np.ndarray) -> str:
-        if self._stt is None:
-            from core.stt import WhisperSTT
-            self._stt = WhisperSTT(self._config.get("stt_model", "base"), self._config.get("stt_language"))
-        return self._stt.transcribe(audio)
+        from core.stt import transcribe
+        return transcribe(audio, self._config)
 
     async def run(self) -> None:
         """Listen until cancelled. Text turns keep working whatever is missing here."""

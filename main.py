@@ -173,7 +173,10 @@ class RoseApp:
                    "rejected": f"Rejected: {shown['description']}", "expired": f"Expired: {shown['description']}"}[event]
         self.ui.write_log(f"SYS: {outcome[:400]}")
         self._post(self._broadcast({"type": "log", "speaker": "rose", "text": outcome, "source": "approval"}))
-        if self._local_orch:
+        if self._local_orch and self._local_orch.settle(entry["id"]) and event in ("executed", "failed"):
+            self._post(self.submit(f"[APPROVAL RESULT] {outcome[:5000]}\nCarry on with the coding task from here. "
+                                   "If it is finished, say what you changed and what you ran.", "system"))
+        elif self._local_orch:
             self._loop.call_soon_threadsafe(self._local_orch.note, outcome[:2000])
             self._local_orch.announce({"executed": "Done.", "failed": "That didn't work."}.get(event, "Okay."))
         elif self.session and event in ("executed", "failed"):

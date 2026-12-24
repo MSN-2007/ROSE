@@ -5,7 +5,26 @@ Whisper  – offline transcription via faster-whisper (VAD-buffered)
 Vosk     – offline streaming transcription (lighter)
 """
 import json
+import threading
+from typing import Any
+
 import numpy as np
+
+_shared: tuple[tuple[str, str], Any] | None = None
+_lock = threading.Lock()
+
+
+def transcribe(audio: np.ndarray, config: dict[str, Any]) -> str:
+    """Transcribe with one Whisper model shared by the microphone, the dashboard and phones."""
+    global _shared
+    wanted = (str(config.get("stt_model") or "base"), str(config.get("stt_language") or ""))
+    with _lock:
+        if _shared is None or _shared[0] != wanted:
+            engine = WhisperSTT(*wanted)
+            if engine._model is None:
+                raise RuntimeError(f"Speech recognition isn't ready ({engine.error}). Run: python setup.py")
+            _shared = (wanted, engine)
+        return _shared[1].transcribe(audio)
 
 
 class WhisperSTT:
@@ -13,6 +32,7 @@ class WhisperSTT:
 
     def __init__(self, model_name: str = "base", language: str | None = None):
         self._model = None
+        self.error = ""
         self._language = None if (not language or language.strip().lower() == "auto") else language.strip().lower()
         try:
             import os
@@ -28,6 +48,7 @@ class WhisperSTT:
             self._model = WhisperModel(model_name, device=device, compute_type=compute)
             print(f"[STT] Whisper '{model_name}' ready ({device})")
         except Exception as e:
+            self.error = str(e).splitlines()[0][:200] if str(e) else type(e).__name__
             print(f"[STT] Whisper STT unavailable ({e}) — running in text/dashboard mode.")
 
     def transcribe(self, audio: np.ndarray) -> str:

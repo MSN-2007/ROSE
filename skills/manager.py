@@ -66,7 +66,7 @@ _BUNDLED = {
     "hardware_controller", "mckinsey_report_analyzer", "model_selector", "paper_analyzer", "pdf_summarizer", "ram_optimizer", "speedtest_runner",
     "system_backup", "unit_converter",
 }
-_SKILL_ID = re.compile(r"[A-Za-z0-9_]{1,64}")
+_SKILL_ID = re.compile(r"\w{1,64}", re.ASCII)
 
 
 def _skill_path(skill_id: str) -> Path | None:

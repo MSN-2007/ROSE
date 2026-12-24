@@ -17,6 +17,7 @@ import asyncio
 import json
 import re
 import secrets
+import socket
 import string
 import time
 from pathlib import Path
@@ -32,6 +33,7 @@ from memory.config_manager import load_api_keys, update_config
 BASE_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = Path(__file__).parent / "static"
 UPLOADS_DIR = BASE_DIR / "uploads"
+MAX_SPEECH_BYTES = 16_000 * 2 * 60   # one minute of 16 kHz speech
 PORT = 8000
 REMOTE_PORT = 8001
 MAX_UPLOAD_MB = 500
@@ -41,7 +43,7 @@ _KEY_CHARS = [c for c in string.ascii_uppercase + string.digits if c not in "OIL
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "[::1]"}
 _STATIC = {"mic.js": "text/javascript", "fonts/bricolage.woff2": "font/woff2", "fonts/instrument.woff2": "font/woff2",
            "app.css": "text/css", "app.js": "text/javascript", "sw.js": "text/javascript",
-           "manifest.webmanifest": "application/manifest+json", "icon.svg": "image/svg+xml", "login.js": "text/javascript"}
+           "manifest.webmanifest": "application/manifest+json", "icon.svg": "image/svg+xml", "scene.js": "text/javascript", "vendor/three.js": "text/javascript", "login.js": "text/javascript"}
 _CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
         "connect-src 'self' ws: wss:; media-src 'self' blob:; worker-src 'self' blob:; "
         "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
@@ -277,25 +279,68 @@ class DashboardServer:
         @app.get("/api/overview", dependencies=api)
         async def overview() -> dict:
             from actions.security_broker import get_security_broker
-            from core.llm_client import get_llm_provider, get_llm_settings
+            from core.llm_client import get_llm_provider, get_llm_settings, is_local_url, llm_headers
             from memory.config_manager import get_mode
 
             def collect() -> dict:
                 import psutil
                 import requests
                 url, model = get_llm_settings()
+                cloud = get_llm_provider() == "openai" and not is_local_url(url)
                 path = "/api/tags" if get_llm_provider() == "ollama" else "/v1/models"
                 try:
-                    data = requests.get(url + path, timeout=2).json()
+                    data = requests.get(url + path, timeout=4 if cloud else 2, headers=llm_headers()).json()
                     models = [m.get("name") or m.get("id") for m in data.get("models") or data.get("data") or []]
                     online = True
                 except Exception:
                     models, online = [], False
-                return {"mode": get_mode(), "model": model, "model_online": online, "models": models,
+                return {"mode": get_mode(), "model": model, "model_online": online, "models": models, "cloud": cloud,
                         "cpu": psutil.cpu_percent(interval=0.1), "ram": psutil.virtual_memory().percent,
                         "disk": psutil.disk_usage(str(BASE_DIR)).percent}
             return {**await asyncio.to_thread(collect), "pending": len(get_security_broker().get_pending_approvals()),
                     "assistant_name": load_api_keys().get("assistant_name") or "ROSE"}
+
+        # Voice to text
+        @app.post("/api/transcribe", dependencies=api)
+        async def transcribe_speech(req: Request) -> dict:
+            """16 kHz mono int16 audio in, text out. Whisper runs on this computer and nothing is stored."""
+            data = await req.body()
+            if len(data) > MAX_SPEECH_BYTES:
+                raise HTTPException(413, "Send at most a minute of speech at a time.")
+
+            def work() -> str:
+                import numpy as np
+
+                from core.stt import transcribe
+                audio = np.frombuffer(data[:len(data) // 2 * 2], dtype="<i2").astype(np.float32) / 32768.0
+                return transcribe(audio, load_api_keys()) if len(audio) else ""
+            try:
+                return {"ok": True, "text": await asyncio.to_thread(work)}
+            except Exception as e:
+                return {"ok": False, "error": str(e)}
+
+        # Code workspace
+        @app.get("/api/workspace", dependencies=api)
+        async def workspace_get() -> dict:
+            from actions import coder
+            return {"ok": True, "path": str(coder.workspace()),
+                    "files": await asyncio.to_thread(lambda: [coder._name(p) for p in coder.files(500)])}
+
+        @app.post("/api/workspace", dependencies=api)
+        async def workspace_set(data: dict = Depends(body)) -> dict:
+            from actions.coder import set_workspace
+            try:
+                return {"ok": True, "path": str(set_workspace(str(data.get("path", ""))))}
+            except ValueError as e:
+                return {"ok": False, "error": str(e)}
+
+        @app.get("/api/workspace/file", dependencies=api)
+        async def workspace_file(path: str = "") -> dict:
+            from actions.coder import read_text, resolve
+            try:
+                return {"ok": True, "text": await asyncio.to_thread(lambda: read_text(resolve(path)))}
+            except (ValueError, OSError) as e:
+                return {"ok": False, "error": str(e)}
 
         # Files
         @app.post("/api/upload", dependencies=api)
@@ -550,13 +595,14 @@ class DashboardServer:
             cfg = load_api_keys()
             out = {k: cfg.get(k, default) for k, (_, default) in _SETTINGS.items()}
             return {**out, "mode": get_mode(), "gemini_key_set": bool(cfg.get("gemini_api_key")),
+                    "llm_key_set": bool(cfg.get("llm_api_key")),
                     "remote_on": self._remote is not None, "devices": len(self._devices)}
 
         @app.post("/api/settings", dependencies=api)
         async def settings_post(data: dict = Depends(body)) -> dict:
             patch: dict[str, Any] = {}
             for key, value in data.items():
-                if key == "gemini_api_key":
+                if key in ("gemini_api_key", "llm_api_key"):
                     if str(value).strip():
                         patch[key] = str(value).strip()
                     continue
@@ -651,12 +697,14 @@ class DashboardServer:
 
     @staticmethod
     async def _guard(server: uvicorn.Server) -> None:
-        """uvicorn exits the process when a port is taken; turn that into a normal end."""
+        """Open the port first: uvicorn would exit the whole process if it is taken."""
         server.install_signal_handlers = lambda: None   # type: ignore[method-assign]
         try:
-            await server.serve()
-        except SystemExit:
-            print(f"[Dashboard] Port {server.config.port} is already in use.")
+            sock = socket.create_server((server.config.host, server.config.port))
+        except OSError as e:
+            print(f"[Dashboard] Port {server.config.port} is not available: {e}")
+            return
+        await server.serve(sockets=[sock])
 
     async def serve(self) -> None:
         print(f"[Dashboard] http://localhost:{PORT}")

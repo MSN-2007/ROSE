@@ -27,6 +27,8 @@ _ACTIONS: dict[str, tuple[str, str]] = {
     "computer_settings": ("actions.computer_settings", "computer_settings"),
     "desktop_control": ("actions.desktop", "desktop_control"),
     "code_helper": ("actions.code_helper", "code_helper"),
+    **{name: ("actions.coder", name) for name in
+       ("list_code", "read_code", "search_code", "write_code", "edit_code", "run_command")},
     "dev_agent": ("actions.dev_agent", "dev_agent"),
     "web_search": ("actions.web_search", "web_search"),
     "file_processor": ("actions.file_processor", "file_processor"),
@@ -64,6 +66,11 @@ class ToolDispatcher:
         """Outcome of the last run() on this thread: ok | error | pending | dry_run."""
         return getattr(self._local, "status", "ok")
 
+    @property
+    def last_action_id(self) -> str:
+        """Broker id of the last run() on this thread, to match it with a later approval."""
+        return getattr(self._local, "action_id", "")
+
     def run(self, name: str, args: dict[str, Any] | None = None) -> str:
         """Run a tool or queue it for approval. Never raises. Blocking: call from a worker thread."""
         args = dict(args) if isinstance(args, dict) else {}
@@ -84,6 +91,7 @@ class ToolDispatcher:
             execute_fn=lambda: self._execute(name, args, approved), dry_run=dry_run)
 
         status = res.get("status")
+        self._local.action_id = res.get("action_id", "")
         if status == "executed":
             self._local.status = "ok"
             return str(res.get("result") or "Done.")
@@ -116,6 +124,11 @@ class ToolDispatcher:
             lead = f"use {args.pop('tool', '?')} on tool server {args.pop('server', '?')}"
         elif name == "mcp_add_server":
             lead = f"add tool server {args.pop('name', '?')}, which runs: {args.pop('command', '?')}"
+        elif name in ("write_code", "edit_code", "read_code"):
+            verb = {"write_code": "write", "edit_code": "edit", "read_code": "read"}[name]
+            return f"{verb.capitalize()} {args.get('path', 'a file')}"   # the preview holds the full change
+        elif name == "run_command":
+            lead = f"run: {args.pop('command', '?')}"
         elif name == "dev_agent":
             lead = f"write and run code: {args.pop('description', '')}"
         lead = (lead or name.replace("_", " ")).strip()
