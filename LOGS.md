@@ -12,7 +12,7 @@ Keep this table accurate so concurrent agents do not edit the same files simulta
 
 | Agent / Tool | Branch / Worktree | Claimed Files / Modules | Status | Started (UTC/Local) | Notes |
 |---|---|---|---|---|---|
-| 404Vardan (local, graphics card) | `main` | `evals/`, `training/`, `core/prompt.txt`, `core/prompting.py`, `core/llm_client.py`, `skills/library/build-3d-scene/`, `pick_model()` | In progress | 2026-12-24 | See `LOCAL_MODEL_HANDOFF.md` |
+| 404Vardan (local, graphics card) | `main` | `evals/`, `training/`, `core/prompt.txt`, `core/prompting.py`, `core/llm_client.py`, `skills/library/build-3d-scene/`, `pick_model()` | In progress | 2026-12-24 | Model testing, tuning and training |
 
 ---
 
@@ -221,4 +221,4 @@ Copy and append this template under **Agent Activity Log** (newest entries at th
 - **Scope:** Ran ROSE with Qwen3.5 4B. The prompt now keeps a fixed start, so the model server reuses it. Added a model test (`evals/`), `write_3d_page`, a rewritten prompt with guidance on feelings, training export and script (`training/`), and a Thinking switch. Removed five unused modules and dead functions. Restored the YouTube helpers that commit 19d8ab4 had removed by mistake, which broke playing music.
 - **Verification:** The test suite here. With the model: 18 of 19 tool choices right. Feelings, Three.js by the model, and training were not measured.
 - **Decisions / Gotchas:** Replies waited longer than the old 120 s limit on a computer without a graphics card, so the limit is now 600 s. The kept ideas from `rose_personality.py` are in `core/prompt.txt`.
-- **Handoff / Next Step:** `LOCAL_MODEL_HANDOFF.md`. Its table says which files the model session owns.
+- **Handoff / Next Step:** Measure and tune the model on a graphics card. The lock table lists the files for that work.

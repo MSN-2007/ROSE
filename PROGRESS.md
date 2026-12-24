@@ -522,4 +522,4 @@
 **Decisions/assumptions made:**
 - Qwen3.5 is the new default. Only the 4B was tried.
 **Open questions / blockers:** The rest needs a graphics card.
-**Next recommended task:** Follow `LOCAL_MODEL_HANDOFF.md`.
+**Next recommended task:** Run `python -m evals.run` on a graphics card, then fix what fails.

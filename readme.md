@@ -279,7 +279,7 @@ ROSE learns in four ways:
 - **What works.** When a tool keeps failing, ROSE is told to try another way.
 - **Your hardware.** It keeps your board notes and your ratings of local models.
 
-You can read and delete everything it has learned. This guides the model through its instructions; it does not retrain the model. To train one on your own good conversations, you need a graphics card and a few hundred examples: see [LOCAL_MODEL_HANDOFF.md](LOCAL_MODEL_HANDOFF.md). That script has not been tried yet.
+You can read and delete everything it has learned. This guides the model through its instructions; it does not retrain the model. To train one on your own good conversations, you need a graphics card and a few hundred examples: see `training/finetune.py`. That script has not been tried yet.
 
 ## Use several computers as one
 
