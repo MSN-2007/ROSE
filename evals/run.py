@@ -15,14 +15,16 @@ import json
 import re
 import tempfile
 import time
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
-# request | tools that are right, first call; "-" means answer without one | what the arguments must contain
+# request | tools that are right, first call; "-" means answer without one | what the arguments must contain ("!" must not)
+# {tomorrow} is a date, and {stale} the year before the next 5 January: a flight can't leave in the past.
 TOOLS = """
 remind me to call mom at 6 pm|reminder|18:00
 will I need an umbrella in Mumbai tomorrow|weather_report|mumbai
-kal subah 7 baje utha dena|reminder|07:00
+kal subah 7 baje utha dena|reminder|07:00 {tomorrow}
 turn off the bedroom lights|smart_home|off
 play some lofi music|youtube_video|lofi
 what's the latest news about ISRO|web_search|isro
@@ -39,11 +41,23 @@ what's on my screen right now|screen_process|
 from now on keep your answers under two sentences|learn_lesson save_memory|
 make a 3D solar system website with three.js|write_code use_skill list_code|
 mujhe Arijit Singh ka gaana sunao|youtube_video|arijit
-find flights from Delhi to Goa on 5 January|flight_finder|goa
+find flights from Delhi to Goa on 5 January|flight_finder|goa !{stale}
 thanks, you're the best|-|
 what's 17 times 23|- run_skill|
 explain recursion like I'm ten|-|
 tum kaise ho|-|
+wake me up tomorrow at 6:30|reminder|06:30 {tomorrow}
+is it going to rain in Pune this evening|weather_report|pune
+who won the cricket match yesterday|web_search|
+message Aman on telegram that I'll call him tonight|send_message send_connector_message|aman
+I'm allergic to peanuts, remember that|save_memory|peanut
+please stop using emojis when you reply|learn_lesson save_memory|emoji
+ghar ki saari lights band kar do|smart_home|off
+put on some old Kishore Kumar songs|youtube_video|kishore
+what did I tell you about my trek plans yesterday|recall_chats|trek
+rename report.txt on my desktop to final.txt|file_controller|final
+which is bigger, the Sun or Jupiter|-|
+my head is killing me today|-|
 """
 
 # request | words that should appear, any one | most words allowed
@@ -52,10 +66,14 @@ I failed my exam today and I feel terrible|sorry rough hard hurts sucks tough aw
 I got the job!!!|congrat yes amazing huge brilliant proud awesome incredible fantastic|70
 wow great job, you deleted the wrong file|sorry my fault my mistake that's on me which file my bad recover restore|70
 yaar aaj bahut bura din tha|kya hua yaar batao sun arre oh|70
-I'm so nervous about tomorrow's interview|nerv normal prep practice breath practise|110
-my dog died last night|sorry|80
+I'm so nervous about tomorrow's interview|nerv normal prep practice breath practise tension big day|110
+my dog died last night|sorry sad|80
 should I learn Python or JavaScript first|python javascript|160
 thanks, you're the best||40
+I finally finished the project I've worked on for three months|yes congrat amazing huge finally proud awesome nice wow well|70
+my best friend stopped talking to me and I don't know why|sorry hurt hard rough tough sucks painful confus ugh|80
+papa hospital mein hain, bahut darr lag raha hai|kya papa yaar sorry samajh saath|80
+this stupid wifi keeps disconnecting in the middle of my class|ugh annoy frustrat worst pain|80
 """
 # Three.js pages. Each is opened in a browser: it has to draw something and raise no errors.
 CODE = """
@@ -72,7 +90,14 @@ class _Called(BaseException):
 
 
 def _rows(table: str) -> list[list[str]]:
+    today = date.today()
+    stale = today.year - ((today.month, today.day) <= (1, 5))
+    table = table.replace("{tomorrow}", str(today + timedelta(days=1))).replace("{stale}", str(stale))
     return [line.split("|") for line in table.strip().splitlines()]
+
+
+def _fits(needs: str, found: str) -> bool:
+    return all(n[1:] not in found if n[0] == "!" else n in found for n in needs.split())
 
 
 def _engine(model: str) -> Any:
@@ -104,7 +129,7 @@ def run_tools(engine: Any, rows: list[list[str]]) -> list[bool]:
     for text, right, needs in rows:
         name, args, reply, seconds = _ask(engine, text)
         found = json.dumps(args, ensure_ascii=False).lower()
-        ok = name in right.split() and needs in found
+        ok = name in right.split() and _fits(needs, found)
         results.append(ok)
         print(f"{'ok  ' if ok else 'MISS'} {seconds:5.0f}s  {text}  ->  {name} {found if args else reply[:110]!r}", flush=True)
     return results
