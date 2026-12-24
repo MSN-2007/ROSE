@@ -246,3 +246,24 @@ Copy and append this template under **Agent Activity Log** (newest entries at th
   - The microphone is taken from both voice engines while a meeting is recorded, or ROSE would answer the people in it.
   - The code check's patterns for disk wiping and folder deletion have no test, because the samples would be real commands.
 - **Handoff / Next Step:** Try a real microphone on Windows, the red label in the desktop window, and how well a real model picks the new tools.
+
+### [2026-12-25 01:10] — 404Vardan (local, graphics card) — Three models measured, honest replies, exact dates
+- **Branch / Commit:** `main`
+- **Scope:** Ran the model test on an RTX 4060 Laptop (8 GB). Made the test stricter (dates, 12 new requests, 4 new moods). Fixed the prompt example that taught the model to claim an action it hadn't done. ROSE now works out a named day itself. A reply Ollama can't read is asked for once more. The 4B is the default at every memory size from 7 GB.
+- **Files Touched:** `evals/run.py`, `core/prompt.txt`, `core/prompting.py`, `core/llm_client.py`, `setup.py`
+- **Verification:** `python run_tests.py`'s suite in four parts, 474 passed, 6 skipped. Models, all 100% on the card:
+
+  | Model | Tools, first test | Talk, first test | Tools, stricter test | Talk, stricter test | Speed |
+  |---|---|---|---|---|---|
+  | qwen3.5:4b | 23 of 24 | 6 of 8 | 33 of 36 | 11 of 12 | 55 tokens/s |
+  | qwen3.5:9b | 18 of 24 | 7 of 8 | 25 of 36 | 10 of 12 | 36 tokens/s |
+  | qwen2.5:7b | 18 of 24 | 7 of 8 | not run | not run | 39 tokens/s |
+
+  After the prompt fix the 9B got 29 of 36 and the 4B 32 of 36. These are single runs, and the score moves by about 2 from run to run.
+- **Decisions / Gotchas:**
+  - `num_batch` stays 128: follow-ups are read in 0.2 s on the card, against 0.3 to 0.4 s with 512.
+  - The 9B only fits an 8 GB card with `llm_context` 8192. With 16384 it drops to about 22 tokens/s. The 4B runs 16384 at full speed.
+  - A note about dates in every message made the 4B set reminders in emotional chats, so it is only added when a day is named. This last version has unit checks but was **not measured with a model** yet.
+  - Three.js pages: 1 of 3 with the 4B, 1 of 1 with the 9B before the run was stopped. The window of 8192 filled up while code was being corrected. The skill was left as it is, at the user's request.
+  - The first load on a new NVIDIA driver took 4 minutes, because it compiles its code once.
+- **Handoff / Next Step:** The 4B still calls a tool in some emotional chats ("I got the job!!!" saves a memory first). `training.export` finds 0 examples on this computer, so `training/finetune.py` was not run.

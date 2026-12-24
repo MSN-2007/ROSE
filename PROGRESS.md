@@ -551,3 +551,16 @@
 - Events are saved as calendar files, because no connected calendar can be written to.
 **Open questions / blockers:** none
 **Next recommended task:** Use it on the real Windows computer: microphone, a meeting, sorting Downloads.
+
+---
+
+## Session 22 — 2026-12-25 — 404Vardan (local, graphics card)
+
+**Worked on:** Measuring three models on a graphics card, and fixing what failed.
+**Status change:** Model test: measured on a card. Fine-tuning stays `[~]`, because there are no examples yet.
+**Files touched:** see the matching entry in `LOGS.md`
+**Tests:** 474 passed, 6 skipped on Windows, and `python -m evals.run` with Qwen3.5 4B and 9B and Qwen2.5 7B
+**Decisions/assumptions made:**
+- Qwen3.5 4B is the default even with more memory. It picked the right tool more often than the 9B and is quicker.
+**Open questions / blockers:** Training needs about 200 good examples from real use. There are 0.
+**Next recommended task:** Use ROSE for real, then keep the 4B from using tools when someone only wants to talk.
