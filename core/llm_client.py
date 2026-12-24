@@ -38,6 +38,37 @@ class _BrokenReply(requests.exceptions.RequestException):
     """Ollama gave up in the middle of a reply."""
 
 
+class _WithoutNote:
+    """Drops the app's [Context: ...] note when a model copies it to the start of its reply. Works on a stream."""
+
+    _START = "[Context:"
+
+    def __init__(self) -> None:
+        self._held: str | None = ""   # None once the reply itself has begun
+
+    def feed(self, text: str) -> str:
+        if self._held is None:
+            return text
+        self._held += text
+        start = self._held.lstrip()
+        if start.startswith(self._START):
+            if "]" not in start:
+                return ""
+            start = start.split("]", 1)[1].lstrip()
+            if not start:
+                self._held = self._START + "]"   # the reply may start with the next piece
+                return ""
+        elif self._START.startswith(start):
+            return ""
+        self._held = None
+        return start
+
+    def rest(self) -> str:
+        """What is still held when the reply ends: a very short reply, or an unfinished note, which is dropped."""
+        held, self._held = self._held or "", None
+        return "" if held.lstrip().startswith(self._START) else held
+
+
 def get_base_dir() -> Path:
     if getattr(sys, "frozen", False):
         return Path(sys.executable).parent
@@ -389,6 +420,7 @@ def _stream_openai(
             buf          = ""
             # tool_call fragments: index → {"id", "function": {"name", "arguments"}}
             tc_fragments: dict[int, dict] = {}
+            note         = _WithoutNote()
 
             for raw in resp.iter_lines():
                 if not raw:
@@ -407,7 +439,9 @@ def _stream_openai(
 
                 choice = chunk.get("choices", [{}])[0]
                 delta  = choice.get("delta", {})
-                text   = delta.get("content") or ""
+                text   = note.feed(delta.get("content") or "")
+                if choice.get("finish_reason"):
+                    text += note.rest()
 
                 full_content += text
                 buf          += text
@@ -514,6 +548,7 @@ def call_llm_stream(
             full_content = ""
             tool_calls:  list = []
             buf          = ""
+            note         = _WithoutNote()
 
             for raw in resp.iter_lines():
                 if not raw:
@@ -527,7 +562,9 @@ def call_llm_stream(
                     raise _BrokenReply(str(chunk["error"]))
 
                 msg   = chunk.get("message", {})
-                delta = msg.get("content") or ""
+                delta = note.feed(msg.get("content") or "")
+                if chunk.get("done"):
+                    delta += note.rest()
 
                 full_content += delta
                 buf          += delta

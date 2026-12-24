@@ -267,3 +267,15 @@ Copy and append this template under **Agent Activity Log** (newest entries at th
   - Three.js pages: 1 of 3 with the 4B, 1 of 1 with the 9B before the run was stopped. The window of 8192 filled up while code was being corrected. The skill was left as it is, at the user's request.
   - The first load on a new NVIDIA driver took 4 minutes, because it compiles its code once.
 - **Handoff / Next Step:** The 4B still calls a tool in some emotional chats ("I got the job!!!" saves a memory first). `training.export` finds 0 examples on this computer, so `training/finetune.py` was not run.
+
+### [2026-12-25 05:25] — 404Vardan (local, graphics card) — Emotional messages get words, not tools
+- **Branch / Commit:** `main`
+- **Scope:** A short note next to each message asks the 4B to decide first: a request, a lasting fact, or only news and feelings. If a model copies the app's hidden note into its reply, it is removed. Seven new requests in the model test.
+- **Files Touched:** `core/prompting.py`, `core/llm_client.py`, `evals/run.py`
+- **Verification:** Test suite, 474 passed, 6 skipped. With Qwen3.5 4B: 32 of 32 emotional messages answered in words, against 24 or 25 before. On 8 of them never used while tuning: 16 of 16, against 8 of 16. Requests on that set: 15 of 20 both ways. Full model test: tools 41 of 43, talk 10 of 12.
+- **Decisions / Gotchas:**
+  - The same rule in `core/prompt.txt` made no difference. It has to be next to the message.
+  - Shorter notes made the model miss emotional requests ("I'm so angry at Rahul, tell him ...") or stop saving facts. A list of mood words recognised only 2 of 8 new messages.
+  - Plain facts ("I live in ...") skip the note, because they are saved more reliably without it.
+  - The note is copied into about 1 reply in 30, so `_WithoutNote` in `core/llm_client.py` has to stay.
+- **Handoff / Next Step:** Short facts are still missed at times: "I'm a teacher" isn't saved, and "I live in Jaipur" checks the weather. It was like that before.

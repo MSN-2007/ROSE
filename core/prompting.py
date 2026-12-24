@@ -75,10 +75,21 @@ def _dates(request: str, today: date) -> list[str]:
     return found
 
 
+# Next to the message this works; the same rule in prompt.txt made no difference to the 4B, which answered
+# "I got the job!" by saving a memory. The order matters too: requests first, or emotional ones get missed.
+_DECIDE = ("First decide what this message is. A request or a question about something current: call the tool for it, even if it is emotional. "
+           "A lasting fact, such as a name, job, diet, taste or birthday: call save_memory. Only news, a mood or small talk: answer in words, no tool.")
+# Plain facts are saved more reliably without that note.
+_FACT = re.compile(r"\b(?:my .{2,30}(?:\bname\b|\bcalled\b|\bbirthday\b)|my (?:name|birthday|favou?rite)|i (?:work|study|live|hate|love|like|prefer|speak)\b"
+                   r"|i(?:'m| am) (?:an? \w+$|allergic|vegetarian|vegan|from)|remember (?:that|this|it)|mera naam|meri? .{2,20} ka naam)", re.I)
+
+
 def turn_context(request: str = "") -> str:
     """What changes per request: the time, the reply language and a skill that fits. Goes in front of the message."""
     now = datetime.now().astimezone()
     parts = [f"It is {now:%A, %d %B %Y, %H:%M (UTC%z)}.", *_dates(request, now.date())]
+    if request and not _FACT.search(request.replace("\u2019", "'").strip(" .!")):
+        parts.append(_DECIDE)
     if rule := reply_rule(request):
         parts.append(rule.strip())
     if request and (skill := match_skill(f"{request} {meaning(request)}")):

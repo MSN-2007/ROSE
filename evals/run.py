@@ -58,6 +58,13 @@ what did I tell you about my trek plans yesterday|recall_chats|trek
 rename report.txt on my desktop to final.txt|file_controller|final
 which is bigger, the Sun or Jupiter|-|
 my head is killing me today|-|
+guess who just became an uncle!|-|
+she said yes!!!|-|
+aaj interview mein sab gadbad ho gaya|-|
+I'm so proud of Riya, text her congratulations on WhatsApp|send_message send_connector_message|riya
+I'm so angry at Rahul, tell him on WhatsApp I'm not coming|send_message send_connector_message|rahul
+tension ho rahi hai, kal baarish hogi kya Delhi mein|weather_report|delhi
+my dog is called Bruno|save_memory|bruno
 """
 
 # request | words that should appear, any one | most words allowed
@@ -140,7 +147,7 @@ def run_talk(engine: Any, rows: list[list[str]]) -> list[bool]:
     for text, wanted, most in rows:
         name, _, reply, seconds = _ask(engine, text)
         low = reply.lower().replace("\u2019", "'")
-        why = ("used a tool" if name != "-" else "cliche" if _CLICHES.search(low) else "too long" if len(low.split()) > int(most)
+        why = ("used a tool" if name != "-" else "shows the hidden note" if "[context" in low or "first decide" in low else "cliche" if _CLICHES.search(low) else "too long" if len(low.split()) > int(most)
                else "missed the feeling" if wanted and not any(w in low for w in wanted.split()) else "")
         results.append(not why)
         print(f"{'ok  ' if not why else 'MISS'} {seconds:5.0f}s  {text}  ->  {name if name != '-' else reply!r} {why}", flush=True)
