@@ -15,6 +15,10 @@ Agents: only build items under "Core roadmap." Items under "Proposed additions" 
 ## Phase 2 — System access, RAG, security
 - [x] Security broker with tiered permissions (see STANDARDS.md) — build before any Tier 2/3 tool
 - [x] File system + shell tool integration, gated by broker
+- [x] Step-by-step coding in one workspace folder: read, search, write, edit, run, and carry on after approval (ref: actions/coder.py)
+- [x] Voice to text in the message box (ref: core/stt.py, /api/transcribe)
+- [x] One-command installer and launchers (ref: setup.py, start.bat, start.sh)
+- [x] 3D dashboard scene that follows ROSE's state and the voice level (ref: dashboard/static/scene.js)
 - [x] Local RAG pipeline (BM25 plus optional Ollama embeddings, no LanceDB) (ref: local_rag.py)
 - [~] Local OCR (Tesseract in actions/ocr.py; PaddleOCR + Surya not built)
 - [x] SKILL.md skills the model loads on demand, and learned preferences the user can read and delete (ref: core/agent_skills.py, core/learning.py)

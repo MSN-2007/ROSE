@@ -291,3 +291,17 @@
 - Learning edits the prompt and skills, not model weights.
 **Open questions / blockers:** An old TLS private key is still in git history. It is no longer used. Pushing from the cloud session needs the Claude GitHub App on the repository.
 **Next recommended task:** Run on real hardware with a tool-capable Ollama model, then acoustic wake word.
+
+---
+
+## Session 8 — 2026-12-24 — Claude Code
+
+**Worked on:** Making ROSE code, write and take dictation, a 3D dashboard, and a full installer.
+**Status change:** Coding workspace, voice to text, installer, 3D scene: `[ ] -> [x]`.
+**Files touched:** `actions/coder.py`, `actions/security_broker.py`, `core/`, `dashboard/`, `main.py`, `setup.py`, `start.bat`, `start.sh`, `tests/`, `readme.md`, `FEATURES.md`, `LOGS.md`
+**Tests:** `python run_tests.py`, 120 passed. Browser run of dictation, a code edit, approval and a test run against a scripted model. The installer's Python packages were installed on a clean copy; its other downloads were blocked by the sandbox network. Not tried: a real model, real speech, Windows, macOS.
+**Decisions/assumptions made:**
+- Edits and commands stay Tier 2, so each one asks. A new file is Tier 1.
+- Three.js is bundled in the repository so the dashboard works offline.
+**Open questions / blockers:** none
+**Next recommended task:** Try the coding loop with real local models and tune the prompt for the small ones.

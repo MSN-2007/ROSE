@@ -76,3 +76,13 @@ Copy and append this template under **Agent Activity Log** (newest entries at th
   - `test_all.py` is gone and `run_tests.py` runs pytest. The subsystem 25 checks live in `tests/test_hardware_and_messaging.py`.
   - A new catalog skill must be listed in `_BUNDLED` in `skills/manager.py`, or it needs approval on every run.
 - **Handoff / Next Step:** Try it on Windows with a real Ollama model, microphone and accounts. `ConnectorManager.send_message()` works but is not yet offered to the model as a tool.
+
+### [2026-12-24 13:00 UTC] — Claude Code — Coding tools, voice to text, 3D dashboard, installer
+- **Branch / Commit:** `main`, pushed directly at the user's request after pull request 1 was closed
+- **Scope:** Workspace coding tools that continue after approval, dictation, a Three.js scene, `setup.py` that installs everything, launchers, hosted OpenAI-style models with a key, SonarCloud fixes. Includes the runtime rebuild from session 7.
+- **Files Touched:** `actions/coder.py`, `actions/security_broker.py`, `core/`, `dashboard/`, `main.py`, `setup.py`, `start.bat`, `start.sh`, `tests/`, project docs
+- **Verification:** `python run_tests.py`, 120 passed; browser run of dictation, edit, approval and test run with a scripted model
+- **Decisions / Gotchas:**
+  - `dashboard/static/vendor/three.js` is a trimmed Three.js r188 bundle. Export more names from it before using them in `scene.js`.
+  - New files the server should serve must be listed in `_STATIC` in `dashboard/server.py`.
+- **Handoff / Next Step:** Try it with a real model, microphone, Windows and macOS.

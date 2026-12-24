@@ -1,13 +1,13 @@
 <p align="center"><img src="docs/images/banner.svg" alt="ROSE: a personal assistant that lives on your computer, learns how you work, and asks before it acts." width="100%"></p>
 
-ROSE is a desktop assistant you can talk or type to. It runs on your own computer with [Ollama](https://ollama.com), uses your apps and files, and picks up your preferences over time. Anything that deletes, sends, runs code or spends waits for your approval.
+ROSE is a desktop assistant you can talk or type to. It writes text and code, uses your apps and files, and shows a 3D rose that opens and moves with your voice. It runs on your own computer with [Ollama](https://ollama.com) and picks up your preferences over time. Anything that deletes, sends, runs code or spends waits for your approval.
 
-<p align="center"><img src="docs/images/demo.gif" alt="Asking ROSE a question, teaching it a preference, then approving a file deletion" width="760"></p>
+<p align="center"><img src="docs/images/demo.gif" alt="Asking ROSE to fix a failing test, approving the change, and seeing the tests pass" width="760"></p>
 <p align="center"><sub>The real dashboard, recorded with scripted model replies. Your answers depend on the model you choose.</sub></p>
 
 ## Get started
 
-You need Python 3.11 or newer and [Ollama](https://ollama.com/download).
+You need [Python 3.11 or newer](https://www.python.org/downloads/) and Git.
 
 ```bash
 git clone https://github.com/MSN-2007/ROSE.git
@@ -16,31 +16,27 @@ git clone https://github.com/MSN-2007/ROSE.git
 cd ROSE
 ```
 ```bash
-python -m venv .venv
+python setup.py
 ```
 
-Turn the environment on. On Windows:
+Setup installs the Python packages, a browser for web tasks, [Ollama](https://ollama.com/download), a language model that suits your memory, and the speech model. It asks before the big downloads. On Linux, or if Ollama can't be installed for you, it gives you the link. Run it again any time: finished steps are skipped.
+
+Then start ROSE. On Windows, double-click `start.bat` or run:
 
 ```bash
-.venv\Scripts\activate
+start.bat
 ```
 
 On macOS or Linux:
 
 ```bash
-source .venv/bin/activate
+./start.sh
 ```
 
-Then install ROSE and a model, and start it:
+If something doesn't work, see what is missing:
 
 ```bash
-python setup.py
-```
-```bash
-ollama pull llama3.2
-```
-```bash
-python main.py
+python setup.py --check
 ```
 
 The desktop window opens, and the dashboard is at **http://localhost:8000**. Choose **Start privately** to keep everything local, or enter a Gemini API key to use Google's live voice model.
@@ -48,10 +44,27 @@ The desktop window opens, and the dashboard is at **http://localhost:8000**. Cho
 On a computer without a screen, use the dashboard alone:
 
 ```bash
-python main.py --headless
+./start.sh --headless
 ```
 
-`llama3.2` is small and quick. A larger model that supports tools follows multi-step skills far more reliably; choose one in Settings.
+## Code with it
+
+Say what you want built or fixed. ROSE reads the files, writes the change, runs it and works on the errors, one step at a time.
+
+<p align="center"><img src="docs/images/chat.png" alt="ROSE listing the steps it took to fix a bug, then its summary" width="760"></p>
+
+- It works in one folder, which you choose on the **Code** page. The default is `RoseProjects` in your home folder.
+- New files are written straight away. Changes to existing files and every command wait for you, with the exact change shown.
+- After you approve a step, it carries on by itself.
+
+**How good is it?** That depends on the model. The small models that run on a normal laptop can write scripts and simple pages, and they make mistakes. For results close to Claude, connect Claude itself: in Settings, choose an OpenAI-style server, enter `https://api.anthropic.com`, your own API key and a model name. That costs money per use and sends your requests to that service.
+
+## Talk instead of typing
+
+- **Dictate** (Ctrl+M) turns your voice into text in the message box. It appears each time you pause, so you can edit it before you send.
+- **Talk** is a spoken conversation: ROSE listens, answers aloud and listens again.
+
+Speech is recognised on your computer and isn't stored.
 
 ## What it does
 
@@ -63,7 +76,8 @@ python main.py --headless
 | **Remember** | Facts about you, and answers from your own documents |
 | **Automate** | Scheduled requests, topic watching, reminders and a morning briefing |
 | **Connect** | Gmail, calendar, Notion, Slack, Telegram, WhatsApp, RSS, Obsidian, Home Assistant and MCP tool servers |
-| **Build** | Write small programs, run them and repair their errors |
+| **Code** | Read, write, edit and run code in a folder you choose |
+| **Write** | Letters, essays, emails and documents |
 | **Tinker** | Identify ESP32, Arduino and Raspberry Pi boards, keep notes on them and generate starter code |
 | **Tune** | Suggest which local model suits your hardware, and what to close when memory runs low |
 | **Shop** | Keep a cart and open the product pages. You always pay yourself |
@@ -82,7 +96,7 @@ You can read and delete everything it has learned. This guides the model through
 
 ## You stay in control
 
-<p align="center"><img src="docs/images/approvals.png" alt="An approval request to delete a file, with Approve and Reject buttons" width="760"></p>
+<p align="center"><img src="docs/images/approvals.png" alt="An approval request showing the exact code change, with Approve and Reject buttons" width="760"></p>
 
 | Tier | Examples | What happens |
 |---|---|---|
@@ -93,7 +107,7 @@ You can read and delete everything it has learned. This guides the model through
 
 The model can't approve its own actions. Requests expire after 15 minutes.
 
-**Privacy.** In local mode your voice, chats and files stay on your computer. Web search, weather, connected accounts and the optional Edge voice do contact their services. Gemini mode sends your voice and requests to Google.
+**Privacy.** In local mode your voice, chats and files stay on your computer, unless you connect a hosted model. Web search, weather, connected accounts and the optional Edge voice do contact their services. Gemini mode sends your voice and requests to Google.
 
 ## Use it from your phone
 
@@ -136,4 +150,4 @@ A native mobile app, acoustic wake-word detection, voice cloning, Tailscale setu
 
 ## License
 
-[Creative Commons BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/): personal and non-commercial use. Built on Mark-L by FatihMakes and ideas from OpenJarvis. Fonts are under the SIL Open Font License.
+[Creative Commons BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/): personal and non-commercial use. Built on Mark-L by FatihMakes and ideas from OpenJarvis. Fonts are under the SIL Open Font License; Three.js is under the MIT License.
