@@ -24,3 +24,14 @@ sandboxes/test_projects/
 .idea/
 *.DS_Store
 Thumbs.db
+
+# Generated at runtime
+sandboxes/
+memory/*.db
+memory/lancedb_store/
+memory/*.tmp
+config/*.tmp
+skills/skills_state.json
+skills/docs/
+backups/
+.pytest_cache/

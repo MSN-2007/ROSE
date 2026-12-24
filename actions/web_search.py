@@ -23,6 +23,9 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 _executor = ThreadPoolExecutor(max_workers=2)
 
 def _gemini_search(query: str, timeout: float = 20.0) -> str:
+    from memory.config_manager import cloud_allowed
+    if not cloud_allowed():
+        raise RuntimeError("cloud search is off in local mode")
     from google import genai
 
     client = genai.Client(api_key=_get_api_key())

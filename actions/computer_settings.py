@@ -19,7 +19,7 @@ try:
     pyautogui.FAILSAFE = True
     pyautogui.PAUSE    = 0.05
     _PYAUTOGUI = True
-except ImportError:
+except Exception:  # also raised when there is no display
     _PYAUTOGUI = False
 
 try:
@@ -721,10 +721,8 @@ def _detect_action(description: str) -> dict:
 
     # Gemini fallback (requires internet + API key)
     try:
-        from google import genai as _genai
-        _client = _genai.Client(api_key=_get_api_key())
-        resp = _client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
-        text = re.sub(r"```(?:json)?", "", resp.text).strip().rstrip("`").strip()
+        from core.ai import generate_text
+        text = re.sub(r"```(?:json)?", "", generate_text(prompt)).strip().rstrip("`").strip()
         return json.loads(text)
     except Exception as e:
         print(f"[Settings] Intent detection failed: {e}")

@@ -9,7 +9,7 @@ try:
     pyautogui.FAILSAFE = True
     pyautogui.PAUSE    = 0.06
     _PYAUTOGUI = True
-except ImportError:
+except Exception:  # also raised when there is no display
     _PYAUTOGUI = False
 
 try:

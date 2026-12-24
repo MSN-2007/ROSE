@@ -218,7 +218,8 @@ def check_model_available(log: Callable | None = None) -> bool:
         return True   # Ollama might still be starting up; non-blocking
 
 
-_cached_resolved_model: str | None = None
+_cached_resolved_model: tuple[str, str, str] | None = None   # (url, configured model, resolved model)
+MAX_REPLY_TOKENS = 1024   # tool-call JSON needs room; 150 truncated it
 
 
 def get_llm_settings() -> tuple[str, str]:
@@ -229,29 +230,30 @@ def get_llm_settings() -> tuple[str, str]:
     model = cfg.get("llm_model", _DEFAULTS["llm_model"])
 
     if get_llm_provider() == "ollama":
-        if _cached_resolved_model:
-            return url, _cached_resolved_model
+        if _cached_resolved_model and _cached_resolved_model[:2] == (url, model):
+            return url, _cached_resolved_model[2]
         try:
             resp = requests.get(f"{url}/api/tags", timeout=2)
             if resp.status_code == 200:
-                pulled = [m.get("name", "") for m in resp.json().get("models", [])]
+                pulled = [m.get("name", "") for m in resp.json().get("models", [])
+                          if "embed" not in m.get("name", "")]
                 if pulled:
                     # 1. Exact match
                     if model in pulled:
-                        _cached_resolved_model = model
+                        _cached_resolved_model = (url, model, model)
                         return url, model
                     # 2. Base match (e.g. "llama3" in "llama3:latest" or "llama3.2" -> "llama3:latest")
                     base = model.split(":")[0].replace(".2", "")
                     for p in pulled:
                         if p == model or p.startswith(base):
-                            _cached_resolved_model = p
+                            _cached_resolved_model = (url, model, p)
                             return url, p
                     # 3. Fallback to best installed model
                     for preferred in ("llama3:latest", "qwen2.5:7b", "mistral:latest", "gemma3:4b"):
                         if preferred in pulled:
-                            _cached_resolved_model = preferred
+                            _cached_resolved_model = (url, model, preferred)
                             return url, preferred
-                    _cached_resolved_model = pulled[0]
+                    _cached_resolved_model = (url, model, pulled[0])
                     return url, pulled[0]
         except Exception:
             pass
@@ -278,7 +280,7 @@ def call_llm(
             "model":      model,
             "messages":   messages,
             "stream":     False,
-            "max_tokens": 150,
+            "max_tokens": MAX_REPLY_TOKENS,
         }
         if tools:
             payload["tools"]       = tools
@@ -318,7 +320,7 @@ def call_llm(
         "messages":   messages,
         "stream":     False,
         "keep_alive": -1,
-        "options":    {"num_predict": 150, "num_gpu": 99},
+        "options":    {"num_predict": MAX_REPLY_TOKENS, "num_gpu": 99},
     }
     if tools:
         payload["tools"] = tools
@@ -354,7 +356,7 @@ def call_llm(
         raise RuntimeError("Ollama request timed out after 120 s.")
     except requests.exceptions.HTTPError as e:
         print(f"[LLM] HTTPError: {e.response.status_code} — {e.response.text[:200]}")
-        raise RuntimeError(f"Ollama HTTP error: {e.response.status_code}")
+        raise RuntimeError(f"Ollama HTTP error: {e.response.status_code} {e.response.text[:200]}")
     except Exception as e:
         print(f"[LLM] Unexpected error: {type(e).__name__}: {e}")
         raise RuntimeError(f"LLM call failed: {e}")
@@ -365,6 +367,7 @@ def call_llm_text(
     system:  str | None = None,
     model:   str | None = None,
     timeout: int = 120,
+    images:  list[str] | None = None,
 ) -> str:
     """
     Simple text-only generation (no tools).
@@ -374,12 +377,30 @@ def call_llm_text(
     endpoint = f"{url}/api/chat"
     m        = model or default_model
 
+    if get_llm_provider() == "openai":
+        content: str | list = prompt
+        if images:
+            content = [{"type": "text", "text": prompt}] + [
+                {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{i}"}} for i in images]
+        oa_messages: list[dict] = [{"role": "system", "content": system}] if system else []
+        oa_messages.append({"role": "user", "content": content})
+        try:
+            resp = requests.post(f"{url}/v1/chat/completions", timeout=timeout,
+                                 json={"model": m, "messages": oa_messages, "stream": False, "max_tokens": 2048})
+            resp.raise_for_status()
+            return (resp.json()["choices"][0]["message"].get("content") or "").strip()
+        except Exception as e:
+            raise RuntimeError(f"LLM text call failed: {e}")
+
     messages: list[dict] = []
     if system:
         messages.append({"role": "system", "content": system})
-    messages.append({"role": "user", "content": prompt})
+    user_msg: dict = {"role": "user", "content": prompt}
+    if images:
+        user_msg["images"] = images
+    messages.append(user_msg)
 
-    payload = {"model": m, "messages": messages, "stream": False, "keep_alive": -1, "options": {"num_predict": 600}}
+    payload = {"model": m, "messages": messages, "stream": False, "keep_alive": -1, "options": {"num_predict": 2048}}
 
     t0 = time.time()
     try:
@@ -441,7 +462,7 @@ def _stream_openai(
         "model":      model,
         "messages":   messages,
         "stream":     True,
-        "max_tokens": 150,
+        "max_tokens": MAX_REPLY_TOKENS,
     }
     if tools:
         payload["tools"]       = tools
@@ -567,9 +588,8 @@ def call_llm_stream(
         "messages":   messages,
         "stream":     True,
         "keep_alive": -1,
-        # 150 tokens ≈ 100 words ≈ 3-4 sentences — enough for any voice reply.
         # num_gpu:99 pushes all layers to GPU; num_thread removed (Ollama auto-tunes).
-        "options":    {"num_predict": 150, "num_gpu": 99},
+        "options":    {"num_predict": MAX_REPLY_TOKENS, "num_gpu": 99},
     }
     if tools:
         payload["tools"] = tools
@@ -662,7 +682,7 @@ def call_llm_stream(
     except requests.exceptions.Timeout:
         raise RuntimeError("Ollama stream timed out.")
     except requests.exceptions.HTTPError as e:
-        raise RuntimeError(f"Ollama HTTP error: {e.response.status_code}")
+        raise RuntimeError(f"Ollama HTTP error: {e.response.status_code} {e.response.text[:200]}")
     except Exception as e:
         print(f"[LLM] Stream error: {type(e).__name__}: {e}")
         raise RuntimeError(f"LLM stream failed: {e}")
