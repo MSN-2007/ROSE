@@ -911,6 +911,7 @@ class RoseApp:
 
 def _run_direct_skill(skill_id: str, args_json: str = "{}") -> int:
     """Execute a single catalog skill headlessly from the CLI and print its output."""
+    import json
     from skills.manager import execute_skill
 
     try:
