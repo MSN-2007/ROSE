@@ -238,3 +238,40 @@
 - Updated `AGENTS.md` test commands to include `python run_tests.py` and `python test_all.py` alongside `pytest`.
 **Open questions / blockers:** none
 **Next recommended task:** Porcupine / openWakeWord always-on background wake listener for hands-free local triggering.
+
+---
+
+## Session 6 — 2026-12-24 — Antigravity
+
+**Worked on:**
+1. **Self-Improving Hardware Controller Skill** (`skills/catalog/hardware_controller.py`): Scans USB/serial ports & detects Raspberry Pi hosts, identifies ESP32/ESP8266/Arduino/Raspberry Pi Pico via USB VID:PID & OS descriptions, explains what each board is and does, generates starter code, sends Tier-2 gated serial commands (`dry_run=True` default), and persists user-supplied board specs/pinouts/notes/recipes + feedback scores in `memory/hardware_kb.json`.
+2. **RAM Optimizer & 90% Kill-Decision Skill** (`skills/catalog/ram_optimizer.py`): Audits live RAM/swap via `psutil`, ranks queued tasks by available RAM headroom (`prioritize_tasks`), builds a ranked safe kill plan when RAM ≥ 90% while strictly protecting OS & ROSE PIDs, and enforces Tier-2 `SecurityBroker` gating on `kill_process()`.
+3. **Hardware-Aware Local Model Selector Skill** (`skills/catalog/model_selector.py`): Probes host RAM, GPU VRAM (`nvidia-smi` / Apple Silicon unified / Windows WMI / CPU-only), and installed Ollama models, selects the optimal local model per task (`coding`, `reasoning`, `chat`, `vision`, `hardware`, `fast`, `embeddings`), and logs self-improving speed/quality benchmarks in `memory/model_benchmarks.json`.
+4. **Messaging Connectors (Slack, Telegram, WhatsApp)**: Added `connectors/slack_connector.py`, `connectors/telegram_connector.py`, and `connectors/whatsapp_connector.py`, wired them into `connectors/connector_manager.py`, and registered Tier 0/2 entries in `actions/security_broker.py`.
+5. **Verification**: Added Subsystem 25 tests in `run_tests.py` covering all new skills, Tier-2 broker confirmation gating, protected-PID refusal, and connector dispatch.
+
+**Status change:**
+- Self-Improving Hardware Skill (ESP / Arduino / Raspberry Pi): `[ ] -> [x]`
+- RAM Optimizer & 90% Kill Advisor Skill: `[ ] -> [x]`
+- RAM/VRAM-Aware Local Model Selector Skill: `[ ] -> [x]`
+- Slack, Telegram & WhatsApp Connectors: `[ ] -> [x]`
+
+**Files touched:**
+- `skills/catalog/hardware_controller.py`
+- `skills/catalog/ram_optimizer.py`
+- `skills/catalog/model_selector.py`
+- `connectors/slack_connector.py`
+- `connectors/telegram_connector.py`
+- `connectors/whatsapp_connector.py`
+- `connectors/connector_manager.py`
+- `actions/security_broker.py`
+- `run_tests.py`
+- `LOGS.md`
+- `PROGRESS.md`
+
+**Tests:** `.\.venv\Scripts\python.exe run_tests.py` — **25/25 subsystems passed** in 22s.
+**Decisions/assumptions made:**
+- Used Python stdlib (`urllib.request`, `subprocess`) + `psutil` so no unvetted third-party packages were added to `requirements.txt`.
+- WhatsApp connector supports a local self-hosted bridge URL first (local-first default) and Meta WhatsApp Cloud API as fallback.
+**Open questions / blockers:** none
+**Next recommended task:** Commit & push changes if requested, or wire new skills into `core/capability_router.py` voice intents and Porcupine/openWakeWord wake listener.

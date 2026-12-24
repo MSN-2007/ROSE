@@ -319,10 +319,59 @@ def run(**kwargs): return 'pong_isolated'
     assert summ["context"]["current"] > 0
     assert len(summ["series"]) >= 2
 
-    print(f" [24/24] 📊 AI Model Observability, Token Tracking & Glass Telemetry ({round((time.time()-t0)*1000, 1)}ms) -> OK")
+    print(f" [24/25] 📊 AI Model Observability, Token Tracking & Glass Telemetry ({round((time.time()-t0)*1000, 1)}ms) -> OK")
+
+    # 25. Self-Improving Hardware, RAM Optimizer, Model Selector & Messaging Connectors
+    t0 = time.time()
+    import os
+    from skills.catalog import hardware_controller, ram_optimizer, model_selector
+    from connectors.connector_manager import get_connector_manager
+    from actions.security_broker import get_security_broker
+
+    # 25a. Hardware Controller (scan, inspect, learn self-improvement, Tier 2 gate)
+    hw_scan = hardware_controller.scan_hardware()
+    assert "devices" in hw_scan
+    esp_info = hardware_controller.inspect_board("esp32")
+    assert esp_info["found"] is True and "3.3V" in esp_info["profile"]["logic_voltage"]
+    learn_res = hardware_controller.learn_hardware("esp32", note="Test verified GPIO2 LED pin")
+    assert learn_res["ok"] is True
+    dry_cmd = hardware_controller.send_serial_command("COM99", "PING", dry_run=True)
+    assert dry_cmd.get("dry_run") is True
+    gated_cmd = hardware_controller.send_serial_command("COM99", "PING", dry_run=False)
+    assert gated_cmd.get("status") == "pending_approval"
+
+    # 25b. RAM Optimizer (snapshot, prioritize, 90% kill plan, protected PID block)
+    ram_plan = ram_optimizer.build_kill_plan(threshold_percent=90.0)
+    assert "ram" in ram_plan and "recommended_kills" in ram_plan
+    prio = ram_optimizer.prioritize_tasks(["voice", "image_gen", "backup"], available_ram_mb=2000)
+    assert len(prio["execution_order"]) >= 1
+    assert any(t["name"] == "image_gen" for t in prio["deferred_needs_ram"])
+    self_kill = ram_optimizer.kill_process(os.getpid(), dry_run=False)
+    assert self_kill.get("blocked") is True
+
+    # 25c. Local Model Selector (RAM/VRAM detection + task selection)
+    hw_probe = model_selector.detect_hardware()
+    assert hw_probe["ram_total_gb"] > 0
+    sel_code = model_selector.select_best_model("coding", hw_override={"ram_total_gb": 16, "ram_available_gb": 10, "vram_total_gb": 8, "vram_free_gb": 7, "backend": "cuda/nvidia", "installed_ollama_models": []})
+    assert "qwen2.5-coder" in sel_code["recommended"]["model"]
+    sel_vision = model_selector.select_best_model("vision", hw_override={"ram_total_gb": 16, "ram_available_gb": 10, "vram_total_gb": 8, "vram_free_gb": 7, "backend": "cuda/nvidia", "installed_ollama_models": []})
+    assert sel_vision["recommended"]["model"] in ("qwen2.5vl:7b", "qwen2.5vl:3b", "llava:7b")
+
+    # 25d. Slack, Telegram, WhatsApp Connectors (registered + Tier 2 gated)
+    cm = get_connector_manager()
+    conn_ids = {c["id"] for c in cm.list_connectors()}
+    assert {"slack", "telegram", "whatsapp"}.issubset(conn_ids)
+    for cid in ("slack", "telegram", "whatsapp"):
+        dry_msg = cm.send_message(cid, "test_target", "Hello from ROSE", dry_run=True)
+        assert dry_msg.get("status") == "dry_run"
+        gated_msg = cm.send_message(cid, "test_target", "Hello from ROSE", dry_run=False)
+        assert gated_msg.get("status") == "pending_approval"
+        assert get_security_broker().get_tier(f"{cid}_send") == 2
+
+    print(f" [25/25] 🛠️ Hardware, RAM Optimizer, Model Selector & Slack/TG/WA Connectors ({round((time.time()-t0)*1000, 1)}ms) -> OK")
 
     print("\n" + "=" * 70)
-    print(" ✅ ALL 24 SUBSYSTEMS FULLY VERIFIED & OPERATIONAL!")
+    print(" ✅ ALL 25 SUBSYSTEMS FULLY VERIFIED & OPERATIONAL!")
     print("=" * 70 + "\n")
 
 

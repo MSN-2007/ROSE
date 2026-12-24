@@ -55,3 +55,13 @@ Copy and append this template under **Agent Activity Log** (newest entries at th
   - Separated live operational coordination (`LOGS.md` — active locks, handoff queue, fine-grained activity log) from milestone session history (`PROGRESS.md`) so multiple agents can collaborate safely without bloating session recaps.
   - Updated build/test commands in `AGENTS.md` to highlight `python run_tests.py` and `python test_all.py` alongside `pytest`.
 - **Handoff / Next Step:** Any new agent joining the repo should read `AGENTS.md` and `LOGS.md`, claim its target files in the **Active Agent Locks** table, and work on an isolated `agent/<name>/<topic>` branch.
+
+### [2026-12-24 17:06] — Antigravity — Self-Improving Hardware/RAM/Model Skills & Slack/Telegram/WhatsApp Connectors
+- **Branch / Commit:** `main` (working tree)
+- **Scope:** Implemented 3 self-improving `agentskills.io` catalog skills (`hardware_controller.py` for ESP32/ESP8266/Arduino/Raspberry Pi with persistent `memory/hardware_kb.json`, `ram_optimizer.py` for RAM-aware task prioritization and 90% safe kill planning, `model_selector.py` for RAM/VRAM detection and task-based local Ollama model selection with `memory/model_benchmarks.json`) plus 3 messaging connectors (`slack_connector.py`, `telegram_connector.py`, `whatsapp_connector.py`) wired into `ConnectorManager` and `SecurityBroker` Tier 2 gating.
+- **Files Touched:** `skills/catalog/hardware_controller.py`, `skills/catalog/ram_optimizer.py`, `skills/catalog/model_selector.py`, `connectors/slack_connector.py`, `connectors/telegram_connector.py`, `connectors/whatsapp_connector.py`, `connectors/connector_manager.py`, `actions/security_broker.py`, `run_tests.py`, `LOGS.md`, `PROGRESS.md`
+- **Verification:** `.\.venv\Scripts\python.exe run_tests.py` — **25/25 subsystems passed (0 failures)** in 22s.
+- **Decisions / Gotchas:**
+  - Zero new external dependencies required (uses stdlib `urllib.request`, `subprocess`, `psutil`, and optional `pyserial` with OS-native serial port detection fallback).
+  - All destructive/external actions (`hardware_command`, `ram_kill_process`, `slack_send`, `telegram_send`, `whatsapp_send`) default to `dry_run=True` and enforce `SecurityBroker.request_execution()` returning `pending_approval` for Tier 2.
+- **Handoff / Next Step:** User can feed custom hardware pinouts/sensor data via `hardware_controller.run(action="learn", ...)` and configure Slack/Telegram/WhatsApp tokens via env vars or git-ignored `config/api_keys.json`.
