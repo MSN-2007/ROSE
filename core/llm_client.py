@@ -34,6 +34,10 @@ _SENT_END = re.compile(r'(?<=[.!?])\s+|(?<=\n)\s*\n')
 REPLY_TIMEOUT = 600
 
 
+class _BrokenReply(requests.exceptions.RequestException):
+    """Ollama gave up in the middle of a reply."""
+
+
 def get_base_dir() -> Path:
     if getattr(sys, "frozen", False):
         return Path(sys.executable).parent
@@ -209,6 +213,7 @@ def _options(reply_tokens: int = MAX_REPLY_TOKENS) -> dict[str, float]:
         "num_predict": reply_tokens, "num_ctx": context_tokens(),
         # Newer models can only pick up reading again from one batch before the end of the last prompt. With the
         # usual 512 to 1024 every reply re-reads that much, about 15 s without a graphics card. With 128 it is 3 s.
+        # On an 8 GB graphics card 128 is also quickest for follow-ups: 0.2 s, against 0.3 to 0.4 s with 512.
         "num_batch": 128,
         "temperature": 0.5,   # steadier tool arguments than the usual 0.8, still lively in conversation
     }
@@ -248,7 +253,7 @@ def get_llm_settings() -> tuple[str, str]:
                             _cached_resolved_model = (url, model, p)
                             return url, p
                     # 3. Fallback to best installed model
-                    for preferred in ("qwen3.5:9b", "qwen3.5:4b", "qwen2.5:7b", "llama3:latest", "mistral:latest", "gemma3:4b"):
+                    for preferred in ("qwen3.5:4b", "qwen3.5:9b", "qwen2.5:7b", "llama3:latest", "mistral:latest", "gemma3:4b"):
                         if preferred in pulled:
                             _cached_resolved_model = (url, model, preferred)
                             return url, preferred
@@ -518,6 +523,9 @@ def call_llm_stream(
                 except json.JSONDecodeError:
                     continue
 
+                if chunk.get("error"):   # sent inside a reply that began well
+                    raise _BrokenReply(str(chunk["error"]))
+
                 msg   = chunk.get("message", {})
                 delta = msg.get("content") or ""
 
@@ -577,8 +585,21 @@ def call_llm_stream(
                     }
                     return
 
+    def _with_retry() -> Generator[dict, None, None]:
+        """Now and then a model writes a tool call Ollama can't read. Asking once more nearly always works."""
+        started = False
+        try:
+            for event in _do_stream():
+                started = True
+                yield event
+        except (requests.exceptions.HTTPError, _BrokenReply) as e:
+            if started or (e.response is not None and e.response.status_code != 500):
+                raise   # already partly said, or a mistake that asking again won't fix
+            print("[LLM] The reply could not be read. Asking once more.")
+            yield from _do_stream()
+
     try:
-        yield from _do_stream()
+        yield from _with_retry()
     except requests.exceptions.ConnectionError as e:
         print(f"[LLM] Stream ConnectionError — trying to restart Ollama… ({e})")
         if ensure_ollama_running():
