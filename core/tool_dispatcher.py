@@ -38,6 +38,7 @@ _ACTIONS: dict[str, tuple[str, str]] = {
     "flight_finder": ("actions.flight_finder", "flight_finder"),
     "daily_briefing": ("actions.briefing_engine", "daily_briefing"),
     "read_connector": ("connectors.connector_manager", "read_connector"),
+    "send_connector_message": ("connectors.connector_manager", "send_connector_message"),
     "smart_home": ("actions.smart_home", "smart_home"),
     "shopping_cart": ("actions.purchase_assistant", "shopping_cart"),
     "ocr": ("actions.ocr", "ocr"),
@@ -118,6 +119,9 @@ class ToolDispatcher:
             lead = f"{args.pop('action').replace('_', ' ')} {target}"
         elif name == "send_message":
             lead = f"send {args.pop('receiver', 'someone')} a message: {args.pop('message_text', '')}"
+        elif name == "send_connector_message":
+            lead = (f"send a {args.pop('platform', 'connector')} message to "
+                    f"{args.pop('target', 'default')}: {args.pop('text', '')}")
         elif name == "smart_home" and args.get("entity"):
             lead = f"{args.pop('action', 'change')} {args.pop('entity')}"
         elif name == "shopping_cart":
@@ -157,7 +161,7 @@ class ToolDispatcher:
             elif name in _ACTIONS:
                 module, fn_name = _ACTIONS[name]
                 fn = getattr(import_module(module), fn_name)
-                if approved and name == "computer_settings":
+                if approved and name in ("computer_settings", "send_connector_message"):
                     args = {**args, "confirmed": "yes"}
                 extra = {"speak": self._speak} if name in _WANTS_SPEAK else {}
                 result = fn(parameters=args, player=self._ui, **extra)

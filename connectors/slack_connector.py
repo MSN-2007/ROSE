@@ -97,24 +97,28 @@ def draft_message(channel_id: str, text: str) -> dict[str, Any]:
     }
 
 
+def _deliver_message(channel_id: str | None, text: str) -> dict[str, Any]:
+    """Send a Slack message directly. Call ONLY after SecurityBroker Tier 2 approval."""
+    cfg = _get_slack_config()
+    channel = channel_id or cfg["default_channel"]
+    if cfg["bot_token"] and channel:
+        return _slack_request("POST", "chat.postMessage", cfg["bot_token"], {"channel": channel, "text": text})
+    if cfg["webhook_url"]:
+        req = urllib.request.Request(
+            cfg["webhook_url"],
+            data=json.dumps({"text": text}).encode("utf-8"),
+            headers={"Content-Type": "application/json", "User-Agent": "ROSE-Assistant/1.0"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return {"ok": resp.status == 200, "body": resp.read().decode("utf-8", errors="ignore")}
+    return {"ok": False, "error": "Slack credentials missing (configure SLACK_BOT_TOKEN or SLACK_WEBHOOK_URL)."}
+
+
 def send_message(channel_id: str | None, text: str, dry_run: bool = True) -> dict[str, Any]:
     """Send a Slack message via Bot Token or Webhook (Tier 2 — SecurityBroker gated)."""
     cfg = _get_slack_config()
     channel = channel_id or cfg["default_channel"]
-
-    def _exec_send() -> dict[str, Any]:
-        if cfg["bot_token"] and channel:
-            return _slack_request("POST", "chat.postMessage", cfg["bot_token"], {"channel": channel, "text": text})
-        if cfg["webhook_url"]:
-            req = urllib.request.Request(
-                cfg["webhook_url"],
-                data=json.dumps({"text": text}).encode("utf-8"),
-                headers={"Content-Type": "application/json", "User-Agent": "ROSE-Assistant/1.0"},
-                method="POST",
-            )
-            with urllib.request.urlopen(req, timeout=10) as resp:
-                return {"ok": resp.status == 200, "body": resp.read().decode("utf-8", errors="ignore")}
-        return {"ok": False, "error": "Slack credentials missing (configure SLACK_BOT_TOKEN or SLACK_WEBHOOK_URL)."}
 
     from actions.security_broker import get_security_broker
 
@@ -123,6 +127,6 @@ def send_message(channel_id: str | None, text: str, dry_run: bool = True) -> dic
         tool_name="slack_send",
         description=f"Send Slack message to '{channel or 'webhook'}'",
         parameters={"channel": channel, "text": text},
-        execute_fn=_exec_send,
+        execute_fn=lambda: _deliver_message(channel, text),
         dry_run=dry_run,
     )

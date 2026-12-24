@@ -831,7 +831,7 @@ TOOL_DECLARATIONS = [
             "properties": {
                 "source": {
                     "type": "STRING",
-                    "description": "gmail | calendar | notion | slack | rss | home_assistant"
+                    "description": "gmail | calendar | notion | slack | telegram | whatsapp | rss | obsidian | home_assistant"
                 },
                 "limit": {
                     "type": "INTEGER",
@@ -840,6 +840,31 @@ TOOL_DECLARATIONS = [
             },
             "required": [
                 "source"
+            ]
+        }
+    },
+    {
+        "name": "send_connector_message",
+        "description": "Sends a message via Slack, Telegram, or WhatsApp connector. Always waits for user approval (Tier 2).",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "platform": {
+                    "type": "STRING",
+                    "description": "slack | telegram | whatsapp"
+                },
+                "target": {
+                    "type": "STRING",
+                    "description": "Channel ID, chat ID, or recipient phone number"
+                },
+                "text": {
+                    "type": "STRING",
+                    "description": "Message text to send"
+                }
+            },
+            "required": [
+                "platform",
+                "text"
             ]
         }
     },

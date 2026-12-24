@@ -23,6 +23,7 @@ import importlib.util
 import json
 import re
 import sys
+import time
 import traceback
 from datetime import datetime
 from pathlib import Path
@@ -63,8 +64,9 @@ def _load_module(path: Path):
 # third-party or generated code and always needs approval to run.
 _BUNDLED = {
     "arxiv_search", "calculator", "crypto_tracker", "datasheet_reader", "github_manager",
-    "hardware_controller", "mckinsey_report_analyzer", "model_selector", "paper_analyzer", "pdf_summarizer", "ram_optimizer", "speedtest_runner",
-    "system_backup", "unit_converter",
+    "hardware_controller", "mckinsey_report_analyzer", "memory_maintenance", "messaging_hub",
+    "model_selector", "obsidian_search", "paper_analyzer", "pdf_summarizer", "ram_optimizer",
+    "skill_evolver", "speedtest_runner", "system_backup", "unit_converter",
 }
 _SKILL_ID = re.compile(r"\w{1,64}", re.ASCII)
 
@@ -252,14 +254,32 @@ class SkillManager:
         if path is None or not path.exists():
             return f"Skill '{skill_id}' not found in catalog."
 
+        t0 = time.perf_counter()
         try:
             mod = _load_module(path)
             fn  = getattr(mod, "run", None)
             if fn is None:
                 return f"Skill '{skill_id}' has no run() function."
             result = fn(**kwargs)
+            latency_ms = (time.perf_counter() - t0) * 1000.0
+            try:
+                from core.self_improvement import record_skill_run
+                record_skill_run(skill_id, success=True, latency_ms=latency_ms, error="")
+            except Exception:
+                pass
             return str(result)
-        except Exception:
+        except Exception as exc:
+            latency_ms = (time.perf_counter() - t0) * 1000.0
+            try:
+                from core.self_improvement import record_skill_run
+                record_skill_run(
+                    skill_id,
+                    success=False,
+                    latency_ms=latency_ms,
+                    error=f"{type(exc).__name__}: {exc}",
+                )
+            except Exception:
+                pass
             return f"Skill '{skill_id}' error:\n{traceback.format_exc()}"
 
 

@@ -280,3 +280,30 @@ def read_connector(parameters: dict, player=None) -> str:
         return "Nothing new there."
     return "\n".join(f"- {i['title']}" + (f" ({i['published']})" if i.get("published") else "")
                      + (f": {i['summary']}" if i.get("summary") else "") for i in res["items"])
+
+
+def send_connector_message(parameters: dict, player=None) -> str:
+    """
+    Tool wrapper: deliver a Slack, Telegram, or WhatsApp message via ToolDispatcher.
+    Tier 2 gated by `ToolDispatcher` + `SecurityBroker` (requires `confirmed='yes'` set
+    only after explicit user approval, avoiding double-gating).
+    """
+    if str(parameters.get("confirmed", "")).lower() != "yes":
+        return "Blocked: send_connector_message requires Security Broker Tier 2 confirmation."
+
+    platform = str(parameters.get("platform") or parameters.get("source") or "").lower().strip()
+    target = str(parameters.get("target") or "").strip() or None
+    text = str(parameters.get("text") or "").strip()
+    if not platform or not text:
+        return "Provide both platform (slack | telegram | whatsapp) and text."
+
+    from connectors import slack_connector, telegram_connector, whatsapp_connector
+    senders = {"slack": slack_connector, "telegram": telegram_connector, "whatsapp": whatsapp_connector}
+    module = senders.get(platform)
+    if not module:
+        return f"Unsupported messaging connector '{platform}'. Use: slack, telegram, whatsapp."
+
+    res = module._deliver_message(target, text)
+    if res.get("ok"):
+        return f"Sent {platform} message to {target or 'default target'}."
+    return f"Failed to send {platform} message: {res.get('error', res)}"

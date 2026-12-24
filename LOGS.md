@@ -176,3 +176,24 @@ Copy and append this template under **Agent Activity Log** (newest entries at th
 - **Verification:** `python -m pytest -q`: 288 passed, 1 skipped. The right tool is offered for 40 of 40 sample requests, up from 16; the word list was extended after the first run, which got 37.
 - **Decisions / Gotchas:** One Hindi word in an English sentence isn't enough to count as Hinglish, so song titles stay English.
 - **Handoff / Next Step:** See the handoff queue for the speech model and voice.
+
+### [2026-12-24 19:06] — Antigravity (Swarm: skill-builder, skill-verifier) — Skill Manager Auto-Telemetry & 4 New Task-First Skills
+- **Branch / Commit:** `main` (working tree)
+- **Scope:** Upgraded `SkillManager.execute_skill()` in `skills/manager.py` to record execution telemetry and latency automatically into `core/self_improvement.py`; registered 4 new bundled headless skills in `_BUNDLED` and `actions/security_broker.py` (`TOOL_TIERS`): `memory_maintenance`, `skill_evolver`, `obsidian_search`, and `messaging_hub`; added isolated tests in `tests/test_new_skills.py`.
+- **Files Touched:** `skills/manager.py`, `skills/catalog/memory_maintenance.py`, `skills/catalog/skill_evolver.py`, `skills/catalog/obsidian_search.py`, `skills/catalog/messaging_hub.py`, `actions/security_broker.py`, `tests/test_new_skills.py`, `LOGS.md`, `PROGRESS.md`
+- **Verification:** `.\.venv\Scripts\python.exe run_tests.py` — **184 passed, 2 skipped, 1 warning in 36.95s** (exit code 0).
+- **Decisions / Gotchas:**
+  - `SkillManager.execute_skill()` logs both success and failure outcomes inside a `try/except` so telemetry errors never block skill execution.
+  - All 4 new catalog skills are Tier 0 for read/dry-run/draft actions and delegate external/live mutations (`messaging_hub` `send` with `dry_run=False`, `skill_evolver` live `propose`) to Tier 2 `SecurityBroker` confirmation gating.
+  - Switched swarm workers from `gemini-4-neon-medium` to **Gemini Helium (High)** mid-run after quota exhaustion.
+- **Handoff / Next Step:** Commit & push when requested.
+
+### [2026-12-24 19:22] — Antigravity — Local openWakeWord Adapter & P1–P3 Implementation
+- **Branch / Commit:** `main` (working tree)
+- **Scope:** Implemented local/free `openWakeWord` adapter with graceful transcript fallback (`core/wake_word.py`), unified SQLite `memory/rose.db` age pruning (`Database.prune_by_age()`, `prune_database_records()`, `--maintain --dry-run` CLI, daily loop + removed duplicate `conversations.json` writes), wired `send_connector_message` as a Tier 2 tool without double-gating (extracted `_deliver_message()` in Slack/Telegram/WhatsApp connectors), added 3 `SKILL.md` playbooks (`hardware-tinker`, `system-tune`, `vault-and-memory`), fixed deterministic `ORDER BY updated DESC, id DESC` tie-breaker in `memory/conversations.py`, and added isolated tests in `tests/test_phase_p1_p3.py`.
+- **Files Touched:** `core/wake_word.py`, `memory/db.py`, `memory/conversations.py`, `memory/memory_architecture.py`, `connectors/slack_connector.py`, `connectors/telegram_connector.py`, `connectors/whatsapp_connector.py`, `connectors/connector_manager.py`, `core/tool_declarations.py`, `core/tool_dispatcher.py`, `core/prompting.py`, `actions/security_broker.py`, `main.py`, `skills/library/hardware-tinker/SKILL.md`, `skills/library/system-tune/SKILL.md`, `skills/library/vault-and-memory/SKILL.md`, `tests/test_phase_p1_p3.py`, `tests/test_brain.py`, `FEATURES.md`, `MEMORY_ARCHITECTURE.md`, `LOGS.md`, `PROGRESS.md`
+- **Verification:** `.\.venv\Scripts\python.exe run_tests.py` — **188 passed, 2 skipped, 1 warning in 40.86s** (exit code 0); `.\.venv\Scripts\python.exe main.py --maintain --dry-run` exited 0 and detected 39 >30d steps ready to compact.
+- **Decisions / Gotchas:**
+  - `openwakeword` is kept optional (lazy-imported) per `AGENTS.md` dependency sandboxing — not added to `requirements.txt` yet.
+  - `send_connector_message` requires `confirmed='yes'` injected solely by `ToolDispatcher` after Tier 2 broker approval so connectors never double-gate while standalone `send_message()` keeps its own Tier 2 gate.
+- **Handoff / Next Step:** Commit & push Sessions 12–13 when requested; merged cleanly with `404Vardan`'s acoustic wake phrase, `memory/archive.py`, and Hindi/Hinglish support (keeping `memory/archive.py` as sole conversation deleter and keeping `404Vardan`'s full `core/wake_word.py`).

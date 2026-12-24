@@ -76,5 +76,5 @@ class Conversations:
         rows = get_db().all(
             "SELECT id, title, updated, pinned, (SELECT count(*) FROM messages WHERE conversation_id=c.id) AS messages "
             "FROM conversations c WHERE EXISTS (SELECT 1 FROM messages WHERE conversation_id=c.id "
-            r"AND json_extract(event, '$.text') LIKE ? ESCAPE '\') ORDER BY updated DESC LIMIT ?", (pattern, limit))
+            r"AND json_extract(event, '$.text') LIKE ? ESCAPE '\') ORDER BY updated DESC, id DESC LIMIT ?", (pattern, limit))
         return [{**dict(r), "title": r["title"] or "Untitled", "current": r["id"] == self.current} for r in rows]

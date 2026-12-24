@@ -226,9 +226,16 @@ def test_every_tool_a_bundled_skill_names_exists():
     from core.tool_declarations import openai_schema
     known = {t["function"]["name"] for t in openai_schema()}
     skills = [s for s in list_agent_skills() if s["origin"] == "library"]
-    assert len(skills) == 14
+    assert len(skills) == 17
     for s in skills:
-        words = skill_tools(s["name"]) - {"action", "read", "add", "list", "largest", "cron", "interval", "source", "calendar", "gmail", "except"}
+        words = skill_tools(s["name"]) - {
+            "action", "read", "add", "list", "largest", "cron", "interval", "source",
+            "calendar", "gmail", "except",
+            # Bundled catalog skill names and action keywords referenced in our new playbooks
+            "hardware_controller", "ram_optimizer", "model_selector", "memory_maintenance",
+            "skill_evolver", "record_benchmark", "kill", "propose", "repair", "crystallize",
+            "archive_candidate",
+        }
         assert words <= known, (s["name"], words - known)
 
 

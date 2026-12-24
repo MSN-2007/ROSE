@@ -387,13 +387,97 @@ def prune_procedural_feedback_logs(
     }
 
 
+def prune_database_records(
+    conversation_days: int = CONVERSATION_RETENTION_DAYS,
+    run_days: int = TRACE_RETENTION_DAYS,
+    now: datetime | None = None,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """
+    Prune SQLite `memory/rose.db` by age (90d conversations + messages, 30d runs + steps),
+    compacting expired step rows into `trace_summaries.json` before deletion.
+    `audit` remains row-capped at 5,000 entries.
+    """
+    ref_now = _normalize_now(now)
+    traces_path = _resolve_traces_file()
+    summary_path = traces_path.parent / "trace_summaries.json"
+
+    try:
+        from memory.db import get_db
+        res = get_db().prune_by_age(
+            conversation_days=conversation_days,
+            run_days=run_days,
+            now_ts=ref_now.timestamp(),
+            dry_run=dry_run,
+        )
+    except Exception as exc:
+        return {
+            "ok": False,
+            "error": str(exc),
+            "dry_run": dry_run,
+            "pruned_conversations": 0,
+            "pruned_messages": 0,
+            "pruned_runs": 0,
+            "pruned_steps": 0,
+            "compacted_tools": [],
+        }
+
+    distilled_steps: list[dict[str, Any]] = res.pop("distilled_steps", [])
+    compacted_tools: set[str] = set()
+
+    if distilled_steps and not dry_run:
+        with _lock:
+            existing: dict[str, Any] = {"version": 1, "tools": {}}
+            if summary_path.exists():
+                try:
+                    loaded = json.loads(summary_path.read_text(encoding="utf-8"))
+                    if isinstance(loaded, dict) and isinstance(loaded.get("tools"), dict):
+                        existing = loaded
+                except Exception:
+                    pass
+            tools_map = existing.setdefault("tools", {})
+            for step in distilled_steps:
+                tname = str(step.get("tool_name") or "unknown")
+                compacted_tools.add(tname)
+                bucket = tools_map.setdefault(
+                    tname,
+                    {"calls": 0, "successes": 0, "failures": 0, "total_latency_ms": 0.0, "last_seen": ""},
+                )
+                bucket["calls"] = int(bucket.get("calls", 0)) + 1
+                status = str(step.get("status") or "").lower()
+                if status in ("success", "ok"):
+                    bucket["successes"] = int(bucket.get("successes", 0)) + 1
+                elif status in ("error", "failed", "failure"):
+                    bucket["failures"] = int(bucket.get("failures", 0)) + 1
+                bucket["total_latency_ms"] = round(
+                    float(bucket.get("total_latency_ms", 0.0)) + float(step.get("latency_ms", 0.0)), 2
+                )
+                ts_str = str(step.get("timestamp") or "")
+                if ts_str and ts_str > str(bucket.get("last_seen", "")):
+                    bucket["last_seen"] = ts_str
+                bucket["avg_latency_ms"] = round(bucket["total_latency_ms"] / max(1, bucket["calls"]), 2)
+                bucket["success_rate"] = round(bucket["successes"] / max(1, bucket["calls"]), 4)
+            existing["updated_at"] = ref_now.isoformat()
+            summary_path.parent.mkdir(parents=True, exist_ok=True)
+            write_json_atomic(summary_path, existing, private=True)
+    elif distilled_steps:
+        compacted_tools = {str(s.get("tool_name") or "unknown") for s in distilled_steps}
+
+    return {
+        "ok": True,
+        **res,
+        "compacted_tools": sorted(compacted_tools),
+        "summary_file": str(summary_path),
+    }
+
+
 def run_memory_maintenance(
     now: datetime | None = None,
     dry_run: bool = False,
 ) -> dict[str, Any]:
     """
-    Execute retention & pruning across all 4 memory tiers and return structured
-    counts and timestamps.
+    Execute retention & pruning across all 4 memory tiers (including SQLite
+    `memory/rose.db` and JSON stores) and return structured counts and timestamps.
 
     Safe for headless execution (startup hook, daily cron/scheduler, or CLI).
     """
@@ -419,6 +503,12 @@ def run_memory_maintenance(
         now=ref_now,
         dry_run=dry_run,
     )
+    db_prune = prune_database_records(
+        conversation_days=CONVERSATION_RETENTION_DAYS,
+        run_days=TRACE_RETENTION_DAYS,
+        now=ref_now,
+        dry_run=dry_run,
+    )
 
     pruned_turns = int(tier_b.get("pruned_turns", 0))
     pruned_sessions = int(tier_b.get("pruned_sessions", 0))
@@ -427,6 +517,10 @@ def run_memory_maintenance(
     pruned_traces = int(tier_d_traces.get("pruned_traces", 0))
     pruned_hw = int(tier_d_feedback.get("pruned_hardware_feedback", 0))
     pruned_bench = int(tier_d_feedback.get("pruned_benchmark_records", 0))
+    pruned_db_convs = int(db_prune.get("pruned_conversations", 0))
+    pruned_db_msgs = int(db_prune.get("pruned_messages", 0))
+    pruned_db_runs = int(db_prune.get("pruned_runs", 0))
+    pruned_db_steps = int(db_prune.get("pruned_steps", 0))
 
     total_pruned = (
         pruned_turns
@@ -436,6 +530,10 @@ def run_memory_maintenance(
         + pruned_traces
         + pruned_hw
         + pruned_bench
+        + pruned_db_convs
+        + pruned_db_msgs
+        + pruned_db_runs
+        + pruned_db_steps
     )
 
     return {
@@ -452,6 +550,7 @@ def run_memory_maintenance(
                 "traces": tier_d_traces,
                 "feedback_logs": tier_d_feedback,
             },
+            "database": db_prune,
         },
         "totals": {
             "pruned_turns": pruned_turns,
@@ -461,6 +560,10 @@ def run_memory_maintenance(
             "pruned_traces": pruned_traces,
             "pruned_hardware_feedback": pruned_hw,
             "pruned_benchmark_records": pruned_bench,
+            "pruned_db_conversations": pruned_db_convs,
+            "pruned_db_messages": pruned_db_msgs,
+            "pruned_db_runs": pruned_db_runs,
+            "pruned_db_steps": pruned_db_steps,
             "total_pruned": total_pruned,
         },
     }

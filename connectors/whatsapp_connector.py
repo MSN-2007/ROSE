@@ -58,51 +58,54 @@ def draft_message(to: str, text: str) -> dict[str, Any]:
     }
 
 
+def _deliver_message(to: str | None, text: str) -> dict[str, Any]:
+    """Send a WhatsApp message directly. Call ONLY after SecurityBroker Tier 2 approval."""
+    cfg = _get_whatsapp_config()
+    recipient = str(to or cfg["default_to"]).strip()
+    if not recipient:
+        return {"ok": False, "error": "No WhatsApp recipient phone number provided."}
+
+    if cfg["bridge_url"]:
+        req = urllib.request.Request(
+            cfg["bridge_url"],
+            data=json.dumps({"to": recipient, "text": text}).encode("utf-8"),
+            headers={"Content-Type": "application/json", "User-Agent": "ROSE-Assistant/1.0"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return {"ok": 200 <= resp.status < 300, "body": resp.read().decode("utf-8", errors="ignore")}
+
+    if not cfg["access_token"] or not cfg["phone_number_id"]:
+        return {
+            "ok": False,
+            "error": "WhatsApp credentials missing (set WHATSAPP_BRIDGE_URL or WHATSAPP_ACCESS_TOKEN + WHATSAPP_PHONE_NUMBER_ID).",
+        }
+
+    url = f"https://graph.facebook.com/{GRAPH_API_VERSION}/{cfg['phone_number_id']}/messages"
+    payload = {
+        "messaging_product": "whatsapp",
+        "to": recipient,
+        "type": "text",
+        "text": {"body": text},
+    }
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {cfg['access_token']}",
+            "Content-Type": "application/json",
+            "User-Agent": "ROSE-Assistant/1.0",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        return {"ok": True, "response": json.loads(resp.read().decode("utf-8"))}
+
+
 def send_message(to: str | None, text: str, dry_run: bool = True) -> dict[str, Any]:
     """Send a WhatsApp text message via Cloud API or local bridge (Tier 2 — SecurityBroker gated)."""
     cfg = _get_whatsapp_config()
     recipient = str(to or cfg["default_to"]).strip()
-
-    def _exec_send() -> dict[str, Any]:
-        if not recipient:
-            return {"ok": False, "error": "No WhatsApp recipient phone number provided."}
-
-        # Prefer local self-hosted bridge if configured (local-first default)
-        if cfg["bridge_url"]:
-            req = urllib.request.Request(
-                cfg["bridge_url"],
-                data=json.dumps({"to": recipient, "text": text}).encode("utf-8"),
-                headers={"Content-Type": "application/json", "User-Agent": "ROSE-Assistant/1.0"},
-                method="POST",
-            )
-            with urllib.request.urlopen(req, timeout=10) as resp:
-                return {"ok": 200 <= resp.status < 300, "body": resp.read().decode("utf-8", errors="ignore")}
-
-        if not cfg["access_token"] or not cfg["phone_number_id"]:
-            return {
-                "ok": False,
-                "error": "WhatsApp credentials missing (set WHATSAPP_BRIDGE_URL or WHATSAPP_ACCESS_TOKEN + WHATSAPP_PHONE_NUMBER_ID).",
-            }
-
-        url = f"https://graph.facebook.com/{GRAPH_API_VERSION}/{cfg['phone_number_id']}/messages"
-        payload = {
-            "messaging_product": "whatsapp",
-            "to": recipient,
-            "type": "text",
-            "text": {"body": text},
-        }
-        req = urllib.request.Request(
-            url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={
-                "Authorization": f"Bearer {cfg['access_token']}",
-                "Content-Type": "application/json",
-                "User-Agent": "ROSE-Assistant/1.0",
-            },
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            return {"ok": True, "response": json.loads(resp.read().decode("utf-8"))}
 
     from actions.security_broker import get_security_broker
 
@@ -111,6 +114,6 @@ def send_message(to: str | None, text: str, dry_run: bool = True) -> dict[str, A
         tool_name="whatsapp_send",
         description=f"Send WhatsApp message to '{recipient}'",
         parameters={"to": recipient, "text": text},
-        execute_fn=_exec_send,
+        execute_fn=lambda: _deliver_message(recipient, text),
         dry_run=dry_run,
     )

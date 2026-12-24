@@ -419,3 +419,62 @@
 - "Haan" alone never approves an action.
 **Open questions / blockers:** Speech recognition for Hinglish needs a different model; one is chosen but not wired in.
 **Next recommended task:** Close the shell hole in app opening and the connector data path.
+
+---
+
+## Session 15 — 2026-12-24 — Antigravity (Swarm: skill-builder, skill-verifier)
+
+**Worked on:**
+1. **Skill Manager Auto-Telemetry** (`skills/manager.py`): Wrapped `SkillManager.execute_skill()` with latency measurement and safe `core.self_improvement.record_skill_run()` logging on both success and failure paths so every skill execution feeds self-improvement health evaluation automatically.
+2. **4 New Bundled Task-First Skills** (registered in `skills/manager.py` `_BUNDLED` and `actions/security_broker.py` `TOOL_TIERS`):
+   - `skills/catalog/memory_maintenance.py` — 4-tier retention policy, full maintenance, conversation/note pruning, and trace compaction (`dry_run=True` default).
+   - `skills/catalog/skill_evolver.py` — skill health audit, improvement cycle, and gated `SKILL.md` proposals (Tier 2 `SecurityBroker` on live promotion).
+   - `skills/catalog/obsidian_search.py` — Obsidian vault setup, multi-keyword search, read, list, and daily note append.
+   - `skills/catalog/messaging_hub.py` — unified Slack/Telegram/WhatsApp status, fetch, draft, and Tier-2 gated `send` (`dry_run=True` default).
+3. **Isolated Verification** (`tests/test_new_skills.py`): Confirmed discovery, `_BUNDLED` registration, auto-telemetry recording, headless execution, zero `ui.py` imports, and Tier 2 gating.
+
+**Status change:**
+- Skill Manager automatic self-improvement telemetry: `[ ] -> [x]`
+- Bundled task-first catalog skills (`memory_maintenance`, `skill_evolver`, `obsidian_search`, `messaging_hub`): `[ ] -> [x]`
+
+**Files touched:**
+- `skills/manager.py`
+- `skills/catalog/memory_maintenance.py`
+- `skills/catalog/skill_evolver.py`
+- `skills/catalog/obsidian_search.py`
+- `skills/catalog/messaging_hub.py`
+- `actions/security_broker.py`
+- `tests/test_new_skills.py`
+- `LOGS.md`
+- `PROGRESS.md`
+
+**Tests:** `.\.venv\Scripts\python.exe run_tests.py` — **184 passed, 2 skipped, 1 warning in 36.95s**.
+**Decisions/assumptions made:**
+- Kept all 4 skills headless with zero external dependencies and Tier 2 gating for live messaging sends and skill promotions.
+- Switched swarm workers from `gemini-4-neon-medium` to **Gemini Helium (High)** after quota exhaustion.
+**Open questions / blockers:** none
+**Next recommended task:** Commit & push these skill upgrades to `main`.
+
+---
+
+## Session 16 — 2026-12-24 — Antigravity
+
+**Worked on:**
+1. **Local/Free `openWakeWord` Adapter** (`core/wake_word.py`): Added `OpenWakeWordDetector`, `openwakeword_available()`, and `get_wake_detector()` with 16 kHz PCM16 scoring, cooldown, lazy loading, and automatic fallback to transcript `WakeGate` when `openwakeword` is not installed.
+2. **P1 — Unified SQLite `rose.db` Age Pruning & Maintenance Runner** (`memory/db.py`, `memory/memory_architecture.py`, `main.py`): Added `Database.prune_by_age()` (90d `conversations`/`messages` cascade, 30d `runs`/`steps` compaction into `trace_summaries.json`, `audit` row-capped at 5,000), removed duplicate `conversations.json` writes in `main.py`, wired startup + daily maintenance, and added `--maintain [--dry-run]` CLI mode.
+3. **P2 — `send_connector_message` Tier 2 Tool** (`connectors/*`, `core/tool_declarations.py`, `core/tool_dispatcher.py`, `core/prompting.py`, `actions/security_broker.py`): Extracted `_deliver_message()` in Slack/Telegram/WhatsApp connectors and routed `send_connector_message` through `ToolDispatcher` with a single Tier 2 approval gate (`confirmed='yes'` guard).
+4. **P3 — Daily Self-Improvement Loop & 3 `SKILL.md` Playbooks** (`main.py`, `skills/library/hardware-tinker/SKILL.md`, `skills/library/system-tune/SKILL.md`, `skills/library/vault-and-memory/SKILL.md`): Scheduled daily `run_improvement_cycle(dry_run=True)` and added matching playbooks so small local models route cleanly to bundled hardware, RAM/model, Obsidian, memory, and skill-evolver capabilities.
+5. **Deterministic Search Tie-Breaker** (`memory/conversations.py`): Added `, id DESC` to `Conversations.search()` `ORDER BY updated DESC` to eliminate Windows coarse-clock ordering flakes.
+
+**Status change:**
+- `openWakeWord` local/free adapter: `[ ] -> [~]` (code & tests done; optional package not yet sandbox-installed)
+- Unified `rose.db` age pruning & `--maintain` CLI: `[ ] -> [x]`
+- `send_connector_message` Tier 2 tool: `[ ] -> [x]`
+- Daily self-improvement loop & 3 bundled `SKILL.md` playbooks: `[ ] -> [x]`
+
+**Tests:** `.\.venv\Scripts\python.exe run_tests.py` — **188 passed, 2 skipped, 1 warning in 40.86s**; `.\.venv\Scripts\python.exe main.py --maintain --dry-run` verified live (exit 0).
+**Decisions/assumptions made:**
+- Kept `openwakeword` optional and out of `requirements.txt` until sandbox-tested on real microphone hardware.
+- Eliminated double-gating by separating `_deliver_message()` (called only after Tier 2 approval in `ToolDispatcher`) from standalone `send_message()`.
+**Open questions / blockers:** none
+**Next recommended task:** Test on real local Ollama + microphone hardware; optionally encrypt archive files.

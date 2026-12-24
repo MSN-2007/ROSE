@@ -88,17 +88,21 @@ def draft_message(chat_id: str, text: str) -> dict[str, Any]:
     }
 
 
+def _deliver_message(chat_id: str | None, text: str) -> dict[str, Any]:
+    """Send a Telegram message directly. Call ONLY after SecurityBroker Tier 2 approval."""
+    cfg = _get_telegram_config()
+    target_chat = str(chat_id or cfg["default_chat_id"])
+    if not cfg["bot_token"]:
+        return {"ok": False, "error": "TELEGRAM_BOT_TOKEN not configured."}
+    if not target_chat:
+        return {"ok": False, "error": "No Telegram chat_id provided or configured."}
+    return _tg_request("sendMessage", cfg["bot_token"], {"chat_id": target_chat, "text": text})
+
+
 def send_message(chat_id: str | None, text: str, dry_run: bool = True) -> dict[str, Any]:
     """Send a Telegram message (Tier 2 — SecurityBroker gated)."""
     cfg = _get_telegram_config()
     target_chat = str(chat_id or cfg["default_chat_id"])
-
-    def _exec_send() -> dict[str, Any]:
-        if not cfg["bot_token"]:
-            return {"ok": False, "error": "TELEGRAM_BOT_TOKEN not configured."}
-        if not target_chat:
-            return {"ok": False, "error": "No Telegram chat_id provided or configured."}
-        return _tg_request("sendMessage", cfg["bot_token"], {"chat_id": target_chat, "text": text})
 
     from actions.security_broker import get_security_broker
 
@@ -107,6 +111,6 @@ def send_message(chat_id: str | None, text: str, dry_run: bool = True) -> dict[s
         tool_name="telegram_send",
         description=f"Send Telegram message to chat '{target_chat}'",
         parameters={"chat_id": target_chat, "text": text},
-        execute_fn=_exec_send,
+        execute_fn=lambda: _deliver_message(target_chat, text),
         dry_run=dry_run,
     )

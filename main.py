@@ -41,12 +41,7 @@ from core.prompting import build_system_prompt
 from core.tool_declarations import TOOL_DECLARATIONS
 from core.tool_dispatcher import ToolDispatcher
 from memory.config_manager import cloud_allowed, get_brief_enabled, get_gemini_key, get_mode, load_api_keys, update_config
-from memory.memory_manager import (
-    load_memory,
-    pop_last_session,
-    prune_old_conversations,
-    save_session_summary,
-)
+from memory.memory_manager import load_memory, pop_last_session, save_session_summary
 
 # Gemini Live model; override with "gemini_live_model" in config/api_keys.json.
 DEFAULT_LIVE_MODEL  = "models/gemini-2.5-flash-native-audio-preview-12-2025"
@@ -762,6 +757,8 @@ class RoseApp:
         await self._local_orch.handle_text(text)
 
     def _log_turn(self, user: str, reply: str) -> None:
+        # Canonical full chat history lives in memory/rose.db via memory/conversations.py;
+        # keep only the short in-memory buffer here for end-of-session summarization.
         self._session_log += [f"User: {user}", f"{self._asst_name}: {reply}"]
 
     async def _local_briefing(self) -> None:
@@ -792,9 +789,9 @@ class RoseApp:
             print(f"[Memory] Session summary failed: {e}")
 
     async def _run_session_saver(self) -> None:
-        """Save a summary once a conversation has gone quiet. Archive old chats and prune old logs daily."""
+        """Save a summary once quiet; archive old chats and run daily 4-tier maintenance + skill audit."""
         from memory import archive
-        last_prune = time.monotonic()
+        last_maint = time.monotonic()
         while True:
             await asyncio.sleep(60)
             if len(self._session_log) >= 4 and self._quiet_for(600):
@@ -805,9 +802,19 @@ class RoseApp:
                         self.ui.write_log(f"ERR: {problem}")
             except Exception:
                 logging.getLogger(__name__).exception("The chat archive could not run. It will be tried again.")
-            if time.monotonic() - last_prune >= 86400:
-                await asyncio.to_thread(prune_old_conversations)
-                last_prune = time.monotonic()
+            if time.monotonic() - last_maint >= 86400:
+                await asyncio.to_thread(self._run_daily_maintenance)
+                last_maint = time.monotonic()
+
+    @staticmethod
+    def _run_daily_maintenance() -> dict[str, Any]:
+        """Run unified 4-tier memory pruning (`rose.db` runs/steps + JSON) and read-only skill audit."""
+        from memory.memory_architecture import run_memory_maintenance
+        from core.self_improvement import run_improvement_cycle
+
+        maint = run_memory_maintenance(dry_run=False)
+        audit = run_improvement_cycle(dry_run=True)
+        return {"maintenance": maint, "skill_audit": audit}
 
     def _quiet_for(self, seconds: float) -> bool:
         """True when nobody is talking and the user has been silent for a while."""
@@ -911,8 +918,12 @@ class RoseApp:
             print(f"[Dashboard] Disabled: {e}")
             self._dashboard = None
 
-        # Auto-prune persisted conversations & sessions older than 90 days on startup
-        await asyncio.to_thread(prune_old_conversations)
+        # Run unified 4-tier memory maintenance (rose.db + JSON retention & compaction) on startup
+        try:
+            from memory.memory_architecture import run_memory_maintenance
+            await asyncio.to_thread(run_memory_maintenance, None, False)
+        except Exception as e:
+            print(f"[Memory] Startup maintenance skipped: {e}")
 
         # Auto-detect or initialize the Obsidian vault so note search works out of the box
         try:
@@ -976,10 +987,26 @@ def main() -> None:
                         help="run one catalog skill directly from the CLI and exit (zero UI)")
     parser.add_argument("--args", type=str, default="{}",
                         help="JSON object of keyword arguments for --skill")
+    parser.add_argument("--maintain", action="store_true",
+                        help="run 4-tier memory maintenance + skill improvement audit and exit (zero UI)")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="preview --maintain changes without deleting or modifying files")
     args = parser.parse_args()
 
     if args.skill:
         raise SystemExit(_run_direct_skill(args.skill, args.args))
+
+    if args.maintain:
+        import json
+        from memory.memory_architecture import run_memory_maintenance
+        from core.self_improvement import run_improvement_cycle
+
+        report = {
+            "maintenance": run_memory_maintenance(dry_run=args.dry_run),
+            "skill_audit": run_improvement_cycle(dry_run=True),
+        }
+        print(json.dumps(report, indent=2))
+        raise SystemExit(0)
 
     from actions.trace_logger import get_trace_logger
     from core.logs import setup_logging

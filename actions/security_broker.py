@@ -101,6 +101,10 @@ class SecurityBroker:
         "hardware_controller":    0,   # scan/inspect/generate_code; command → Tier 2
         "ram_optimizer":          0,   # analyze/prioritize/kill_plan; kill → Tier 2
         "model_selector":         0,   # probe/select/matrix (read-only)
+        "memory_maintenance":     0,   # policy/dry-run default; pruning is Tier 1 local maintenance
+        "skill_evolver":          0,   # health/cycle/dry-run; live promotion → Tier 2
+        "obsidian_search":        0,   # local vault search/read/list/setup/daily
+        "messaging_hub":          0,   # status/fetch/draft; send → Tier 2 via connector broker
 
         # ── TIER 1: Reversible writes ────────────────────────────────────────
         "create_file":            1,
@@ -132,6 +136,7 @@ class SecurityBroker:
         "execute_script":         2,
         "file_controller":        2,   # delete/move/overwrite actions
         "send_message":           2,   # external communication
+        "send_connector_message": 2,   # external Slack/Telegram/WhatsApp message
         "computer_control":       2,   # mouse/keyboard automation
         "write_code":             2,   # a new file inside the workspace → Tier 1
         "edit_code":              2,

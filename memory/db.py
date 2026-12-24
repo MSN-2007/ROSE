@@ -145,6 +145,81 @@ class Database:
         with self._lock:
             self._conn.close()
 
+    def prune_by_age(
+        self,
+        conversation_days: int = 90,
+        run_days: int = 30,
+        now_ts: float | None = None,
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        """
+        Age-based retention pruning for SQLite (`rose.db`).
+        - Deletes `runs` older than `run_days` (cascades to linked `steps`).
+        - Deletes orphan `steps` whose ISO timestamp is older than `run_days`.
+        - Does NOT delete `conversations` directly: `memory/archive.py` is the sole
+          owner of conversation archiving/removal (copy -> verify -> 7-day buffer -> delete).
+        - Keeps `audit` row-capped via `_KEEP`.
+        Returns counts plus distilled step aggregates so callers can update `trace_summaries.json`.
+        """
+        from datetime import datetime, timezone
+
+        ref_ts = float(now_ts if now_ts is not None else time.time())
+        run_cutoff = ref_ts - (run_days * 86400)
+        step_cutoff_iso = datetime.fromtimestamp(run_cutoff, tz=timezone.utc).isoformat()
+
+        with self._lock:
+            run_ids = [
+                r["id"] for r in self._conn.execute(
+                    "SELECT id FROM runs WHERE started < ?", (run_cutoff,)
+                ).fetchall()
+            ]
+
+            step_rows: list[sqlite3.Row]
+            if run_ids:
+                ph = ",".join("?" for _ in run_ids)
+                step_rows = self._conn.execute(
+                    f"SELECT id, tool_name, status, latency_ms, timestamp FROM steps "
+                    f"WHERE run_id IN ({ph}) OR (run_id IS NULL AND timestamp < ?)",
+                    (*run_ids, step_cutoff_iso),
+                ).fetchall()
+            else:
+                step_rows = self._conn.execute(
+                    "SELECT id, tool_name, status, latency_ms, timestamp FROM steps "
+                    "WHERE run_id IS NULL AND timestamp < ?",
+                    (step_cutoff_iso,),
+                ).fetchall()
+
+            step_ids = [r["id"] for r in step_rows]
+            distilled: list[dict[str, Any]] = [
+                {
+                    "tool_name": str(r["tool_name"]),
+                    "status": str(r["status"]),
+                    "latency_ms": float(r["latency_ms"] or 0.0),
+                    "timestamp": str(r["timestamp"]),
+                }
+                for r in step_rows
+            ]
+
+            if not dry_run and (run_ids or step_ids):
+                with self.write() as conn:
+                    if step_ids:
+                        ph = ",".join("?" for _ in step_ids)
+                        conn.execute(f"DELETE FROM steps WHERE id IN ({ph})", step_ids)
+                    if run_ids:
+                        ph = ",".join("?" for _ in run_ids)
+                        conn.execute(f"DELETE FROM runs WHERE id IN ({ph})", run_ids)
+
+        return {
+            "dry_run": dry_run,
+            "conversation_days": conversation_days,
+            "run_days": run_days,
+            "pruned_conversations": 0,
+            "pruned_messages": 0,
+            "pruned_runs": len(run_ids),
+            "pruned_steps": len(step_ids),
+            "distilled_steps": distilled,
+        }
+
 
 def _import_json(conn: sqlite3.Connection, folder: Path) -> None:
     """Bring in the JSON files earlier versions used, then rename each to *.imported."""
