@@ -63,7 +63,7 @@ def _load_module(path: Path):
 # third-party or generated code and always needs approval to run.
 _BUNDLED = {
     "arxiv_search", "calculator", "crypto_tracker", "datasheet_reader", "github_manager",
-    "mckinsey_report_analyzer", "paper_analyzer", "pdf_summarizer", "speedtest_runner",
+    "hardware_controller", "mckinsey_report_analyzer", "model_selector", "paper_analyzer", "pdf_summarizer", "ram_optimizer", "speedtest_runner",
     "system_backup", "unit_converter",
 }
 _SKILL_ID = re.compile(r"[A-Za-z0-9_]{1,64}")

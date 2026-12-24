@@ -1,34 +1,130 @@
-# AGENTS.md — Agent Guidelines & Tech Stack for Project Rose
+# AGENTS.md — Multi-Agent Guidelines, Coordination & Tech Stack for Project ROSE
 
-## Operating Rules for Agents
-1. **Security Broker is Mandatory**: Never bypass the security broker for any Tier 2/3 actions (file deletion, destructive writes, system modifications, financial actions, purchasing).
-2. **Local-First Default**: Prioritize local inference, local storage (LanceDB), local STT/TTS, and offline execution over cloud dependencies.
-3. **Dependency Sandboxing**: Test new unvetted dependencies in isolation before adding to the primary environment.
-4. **Preserve Integrity**: Update documentation (`FEATURES.md`, `PROGRESS.md`, `STANDARDS.md`, `GAP_ANALYSIS.md`) when architectural decisions change.
+This repository is designed to be developed and maintained concurrently by **multiple AI agents** (e.g., Antigravity, Claude Code, Codex, Aider, OpenCode, Cursor) alongside human maintainers. Every agent working in this workspace MUST follow this protocol to prevent merge conflicts, regressions, and security violations.
 
-## Tech Stack Decisions
+---
+
+## 1. Mandatory Pre-Flight Checklist (Before Editing Anything)
+
+Before making any code or documentation changes, every agent MUST:
+1. **Read core governance files**:
+   - `AGENTS.md` (this file) — operating rules, concurrency protocol, tech stack, and commands.
+   - `STANDARDS.md` — coding conventions, Tier 0–3 security broker rules, and commit format.
+   - `LOGS.md` — check **Active Agent Locks** and recent handoffs so you do not collide with another agent.
+   - `PROGRESS.md` — read the last 2–3 session entries for architectural context.
+   - `FEATURES.md` & `GAP_ANALYSIS.md` — verify roadmap scope and avoid duplicating completed work.
+2. **Inspect workspace state**:
+   - Run `git status` and `git log -n 5 --oneline` to verify the current branch and ensure no uncommitted work from another agent is overwritten.
+3. **Claim your work in `LOGS.md`**:
+   - Add a row under **Active Agent Locks** listing your Agent ID, branch name, target files/modules, and timestamp before modifying shared files.
+
+---
+
+## 2. Operating Rules for All Agents
+
+1. **Security Broker is Mandatory**: Never bypass `actions/security_broker.py` for any Tier 2/3 actions (file deletion, destructive writes, system modifications, financial actions, purchasing). New tools default to the highest plausible tier until explicitly downgraded in human review.
+2. **Local-First Default**: Prioritize local inference (Ollama / llama.cpp / exo), local storage (LanceDB / JSON), local STT/TTS (`faster-whisper` / Kokoro), and offline execution over cloud dependencies.
+3. **Dependency Sandboxing**: Test any new unvetted dependency in isolation (`sandboxes/` or a disposable venv) before adding it to `requirements.txt` or the primary environment.
+4. **Preserve Documentation Integrity**: Update `LOGS.md` on every task/handoff, append to `PROGRESS.md` at session end, and update `FEATURES.md`, `STANDARDS.md`, `GAP_ANALYSIS.md`, or `readme.md` whenever architecture or capabilities change.
+5. **No Secrets in Git**: Never hardcode or commit API keys, tokens, OTPs, or credentials. Use environment variables or git-ignored local files (`config/api_keys.json`).
+6. **Verify Before Handoff**: Always run the verification suite (`python run_tests.py`) after code changes and record the exact test result in `LOGS.md` and `PROGRESS.md`.
+
+---
+
+## 3. Multi-Agent Concurrency & Coordination Protocol
+
+### Branch & Worktree Strategy
+- **Never have two agents edit the same working tree on `main` simultaneously.**
+- For parallel feature or bugfix work, use an isolated branch or `git worktree`:
+  ```bash
+  git checkout -b agent/<agent-name>/<short-topic>
+  # Example: agent/claude/wake-word-porcupine
+  ```
+- Keep commits small, atomic, and formatted using Conventional Commits (`feat(scope): ...`, `fix(scope): ...`, `docs(scope): ...`, `refactor(scope): ...`).
+- Rebase or merge cleanly from `main` before opening a PR or finalizing handoff, and re-run `python run_tests.py`.
+
+### High-Contention ("Hot") Files
+The following files are touched frequently and are high-risk for merge conflicts:
+- `main.py`
+- `ui.py`
+- `actions/security_broker.py`
+- `dashboard/server.py` and `dashboard/static/app.html`
+- `run_tests.py`
+
+**Rules for Hot Files:**
+- Check `LOGS.md` **Active Agent Locks** before editing any hot file. If another agent holds an active lock on that file, coordinate via the **Handoff Queue** or work in a separate module until the lock is released.
+- Prefer adding new capabilities as standalone modules under `actions/`, `core/`, `skills/catalog/`, `connectors/`, or `rose_platform/`, keeping edits to `main.py` and `run_tests.py` minimal and surgical.
+
+### Handoff & Unlocking Contract
+When finishing a task—or stopping partway due to a blocker:
+1. Release or update your row in `LOGS.md` (**Active Agent Locks** -> move status to `Done` or `Blocked`).
+2. Append a structured entry to the **Agent Activity Log** in `LOGS.md` with files touched, commits, test output, and next steps.
+3. If another agent needs to pick up the work, add an actionable item to the **Handoff Queue** in `LOGS.md`.
+4. Append a session summary to `PROGRESS.md`.
+
+---
+
+## 4. Tech Stack Decisions
 
 | Subsystem | Planned Component / Standard | Notes |
 |---|---|---|
-| **Orchestrator** | Python 3.11+ / FastAPI | Core agent event loop, WebSocket broker |
-| **STT** | faster-whisper | Offline local speech recognition |
-| **TTS** | Kokoro runtime | XTTS v2 cloning planned |
-| **LLM Inference** | Ollama / llama.cpp / exo cluster | Local model serving (4x M5 cluster or local GPU) |
-| **Skills & Tool Standard** | `agentskills.io` standard *(updated from bespoke)* | Interoperable skill definitions compatible with OpenJarvis / Hermes / OpenClaw catalogs |
-| **RAG** | BM25 + optional Ollama embeddings | JSON index in memory/; LanceDB was never used |
-| **OCR** | Tesseract today; PaddleOCR + Surya planned | Local document & screen text extraction |
+| **Orchestrator** | Python 3.11+ / FastAPI | Core agent event loop, WebSocket broker (`main.py`, `core/local_orchestrator.py`) |
+| **STT** | faster-whisper | Offline local speech recognition (`core/stt.py`) |
+| **TTS** | Kokoro runtime | `core/tts.py`; XTTS v2 cloning planned |
+| **LLM Inference** | Ollama / llama.cpp / exo cluster | Local model serving (4x M5 cluster or local GPU) + Gemini fallback (`core/llm_client.py`) |
+| **Skills & Tool Standard** | `agentskills.io` standard *(updated from bespoke)* | Interoperable skill definitions compatible with OpenJarvis / Hermes / OpenClaw catalogs (`skills/`) |
+| **RAG** | BM25 + optional Ollama embeddings | JSON index (`actions/local_rag.py`); LanceDB was never used |
+| **OCR** | Tesseract today (`actions/ocr.py`); PaddleOCR + Surya planned | Local document & screen text extraction |
 | **Vision / Screen Analysis** | Qwen2.5-VL | Local vision-language model (read-and-display only) |
-| **Developer Agents** | Aider / OpenHands | Git-native diffs and sandboxed coding |
-| **Web Dashboard** | FastAPI + Vanilla / Modern UI (static/app.html) | LAN & Tailscale accessible, QR pairing, dynamic content panel |
-| **Security Broker** | Python Tier Gatekeeper | Enforces Tier 0-3 policies (see STANDARDS.md) |
+| **Developer Agents** | Aider / OpenHands | Git-native diffs and sandboxed coding (`actions/dev_agent.py`) |
+| **Web Dashboard** | FastAPI + Vanilla / Modern UI (`dashboard/static/app.html`) | Localhost only until a phone is paired by QR code |
+| **Security Broker** | Python Tier Gatekeeper (`actions/security_broker.py`) | Enforces Tier 0–3 policies (see `STANDARDS.md`) |
+| **OS Abstraction** | `rose_platform/` | Unified Windows / Linux / macOS adapters (audio, power, windows, startup) |
 
-## Build & Test Commands
+---
+
+## 5. Repository Ownership Map
+
+| Directory / File | Responsibility |
+|---|---|
+| `main.py`, `ui.py` | Main entrypoint, WebSocket session router, desktop Cyberpunk GUI |
+| `core/` | Tool dispatcher (the only path from a model to an action), local orchestrator, learning, LLM client, STT/TTS, system prompts |
+| `actions/` | Tool implementations, security broker, skill synthesizer, deep research, sandbox, RAG, MCP |
+| `skills/` | `agentskills.io` skill manager, executable catalog (`skills/catalog/`), and `SKILL.md` docs |
+| `rose_platform/` | Cross-platform OS adapters (`windows/`, `linux/`, `macos/`) and hardware capability probes |
+| `connectors/` | External/local data connectors (Gmail, calendar, Slack, Telegram, WhatsApp, Obsidian, RSS, etc.) |
+| `dashboard/` | FastAPI Web HUD backend (`server.py`) and frontend (`static/app.html`) |
+| `memory/` | Persistent long-term memory store and manager |
+| `sandboxes/` | Isolated execution workspaces and dry-run test projects |
+| `AGENTS.md`, `LOGS.md`, `PROGRESS.md`, `STANDARDS.md`, `CLAUDE.md` | Multi-agent governance, live locks, handoffs, session history, and engineering standards |
+
+---
+
+## 6. Build, Run & Test Commands
+
 ```bash
-# Run tests
+# Activate virtual environment (Windows PowerShell)
+.\.venv\Scripts\activate
+
+# Install test tools once
 pip install -r requirements-dev.txt
+
+# Run the pytest suite in tests/ (isolated: no real memory, config or network)
 python run_tests.py
 
-# Run Dashboard / Orchestrator
-python main.py            # desktop window and dashboard
-python main.py --headless # dashboard only
+# Launch Project ROSE (Orchestrator + Web HUD at http://localhost:8000)
+python main.py
+
+# Dashboard only, no desktop window
+python main.py --headless
 ```
+
+---
+
+## 7. When an Agent Must Stop and Ask the User
+
+Per `STANDARDS.md`, pause and request human input if:
+- A change touches Tier 2/3 security broker rules or could bypass confirmation gating.
+- Two valid architectural approaches produce materially different user-facing behavior.
+- A task in `FEATURES.md` is ambiguous enough that two agents could build conflicting implementations.
+- Another agent holds an active lock on a file you must modify and the conflict cannot be cleanly isolated.

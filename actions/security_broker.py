@@ -97,6 +97,9 @@ class SecurityBroker:
         "speedtest_runner":       0,
         "pdf_summarizer":         0,
         "github_manager":         0,   # read mode; write mode → Tier 2
+        "hardware_controller":    0,   # scan/inspect/generate_code; command → Tier 2
+        "ram_optimizer":          0,   # analyze/prioritize/kill_plan; kill → Tier 2
+        "model_selector":         0,   # probe/select/matrix (read-only)
 
         # ── TIER 1: Reversible writes ────────────────────────────────────────
         "create_file":            1,
@@ -138,6 +141,11 @@ class SecurityBroker:
         "computer_settings_power":2,   # WiFi toggle, restart, shutdown
         "obsidian_write":         2,   # vault modification
         "local_rag_index":        2,   # index update
+        "hardware_command":       2,   # serial/hardware write or flash
+        "ram_kill_process":       2,   # terminate OS process for RAM relief
+        "slack_send":             2,   # external Slack message
+        "telegram_send":          2,   # external Telegram message
+        "whatsapp_send":          2,   # external WhatsApp message
 
         # ── TIER 3: Critical / irreversible / external consequences ──────────
         "purchase_item":          3,

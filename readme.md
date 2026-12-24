@@ -62,8 +62,10 @@ python main.py --headless
 | **Research** | Search the web, read the pages and answer with sources |
 | **Remember** | Facts about you, and answers from your own documents |
 | **Automate** | Scheduled requests, topic watching, reminders and a morning briefing |
-| **Connect** | Gmail, calendar, Notion, Slack, RSS, Obsidian, Home Assistant and MCP tool servers |
+| **Connect** | Gmail, calendar, Notion, Slack, Telegram, WhatsApp, RSS, Obsidian, Home Assistant and MCP tool servers |
 | **Build** | Write small programs, run them and repair their errors |
+| **Tinker** | Identify ESP32, Arduino and Raspberry Pi boards, keep notes on them and generate starter code |
+| **Tune** | Suggest which local model suits your hardware, and what to close when memory runs low |
 | **Shop** | Keep a cart and open the product pages. You always pay yourself |
 
 ## Skills and learning
@@ -125,6 +127,8 @@ skills/          SKILL.md library and Python skills
 ```
 
 Every tool call goes through `ToolDispatcher` and then the security broker. To add a tool, declare it in `core/tool_declarations.py`, map it in `core/tool_dispatcher.py` and give it a tier in `actions/security_broker.py`. See [STANDARDS.md](STANDARDS.md) for the rules and [FEATURES.md](FEATURES.md) for the roadmap.
+
+AI agents and people work on this repository together. Read [AGENTS.md](AGENTS.md) first, and claim files in [LOGS.md](LOGS.md) before editing them.
 
 ## Not built yet
 

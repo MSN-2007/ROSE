@@ -106,6 +106,26 @@ def _fetch_slack(cfg: dict[str, Any], limit: int) -> list[dict[str, Any]]:
             for m in data.get("messages", [])]
 
 
+def _fetch_telegram(cfg: dict[str, Any], limit: int) -> list[dict[str, Any]]:
+    from connectors.telegram_connector import fetch_updates
+    res = fetch_updates(limit)
+    if not res["ok"]:
+        raise RuntimeError(res.get("error") or "Telegram refused the request")
+    return [{"title": m["text"], "summary": str(m["from"] or ""),
+             "published": datetime.fromtimestamp(m["date"], timezone.utc).astimezone().strftime("%d %b %H:%M")}
+            for m in res["messages"] if m["text"] and m["date"]]
+
+
+def _fetch_whatsapp(cfg: dict[str, Any], limit: int) -> list[dict[str, Any]]:
+    """WhatsApp's API can't read messages, so this reports how sending is set up."""
+    from connectors.whatsapp_connector import get_status
+    status = get_status()
+    if not status["ok"]:
+        raise RuntimeError("add a bridge address, or an access token and phone number ID")
+    way = "your local bridge" if status["mode"] == "local_bridge" else "the Meta Cloud API"
+    return [{"title": f"Ready to send through {way}", "summary": "", "published": ""}]
+
+
 def _fetch_rss(cfg: dict[str, Any], limit: int) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
     urls = [u for u in re.split(r"[\s,]+", cfg.get("url") or "") if u] or ["https://news.ycombinator.com/rss"]
@@ -145,7 +165,16 @@ class ConnectorManager:
                            hint="From notion.so/my-integrations. Share pages with the integration.")]},
         {"id": "slack", "name": "Slack", "category": "Chat", "description": "Recent messages from one channel.",
          "fields": [_field("token", "Bot token", True, hint="Needs the channels:history scope"),
-                    _field("channel", "Channel ID")]},
+                    _field("channel", "Channel ID"),
+                    _field("webhook_url", "Webhook address", True, required=False, hint="Only for sending without a bot")]},
+        {"id": "telegram", "name": "Telegram", "category": "Chat", "description": "Messages people send to your bot.",
+         "fields": [_field("bot_token", "Bot token", True, hint="From @BotFather in Telegram"),
+                    _field("chat_id", "Your chat ID", required=False)]},
+        {"id": "whatsapp", "name": "WhatsApp", "category": "Chat",
+         "description": "Sending only, through your own bridge or the Meta Cloud API.",
+         "fields": [_field("bridge_url", "Local bridge address", required=False),
+                    _field("access_token", "Cloud API access token", True, required=False),
+                    _field("phone_number_id", "Cloud API phone number ID", required=False)]},
         {"id": "obsidian", "name": "Obsidian", "category": "Notes",
          "description": "Search and write notes in your local vault.",
          "fields": [_field("vault_path", "Vault folder", hint="Full path on this computer")]},
@@ -156,7 +185,7 @@ class ConnectorManager:
     ]
     _FETCHERS: dict[str, Callable[[dict[str, Any], int], list[dict[str, Any]]]] = {
         "rss": _fetch_rss, "gmail": _fetch_gmail, "gcalendar": _fetch_calendar, "notion": _fetch_notion,
-        "slack": _fetch_slack, "obsidian": _fetch_obsidian, "home_assistant": _fetch_home,
+        "slack": _fetch_slack, "telegram": _fetch_telegram, "whatsapp": _fetch_whatsapp, "obsidian": _fetch_obsidian, "home_assistant": _fetch_home,
     }
 
     @classmethod
@@ -222,6 +251,15 @@ class ConnectorManager:
             return {"ok": True, "items": self._FETCHERS[connector_id](self.get_settings(connector_id), limit)}
         except Exception as e:
             return {"ok": False, "error": f"{self._spec(connector_id)['name']}: {e}"}
+
+    def send_message(self, connector_id: str, target: str | None, text: str, dry_run: bool = True) -> dict[str, Any]:
+        """Send through Slack, Telegram or WhatsApp. Tier 2: each connector asks the security broker itself."""
+        from connectors import slack_connector, telegram_connector, whatsapp_connector
+        senders = {"slack": slack_connector, "telegram": telegram_connector, "whatsapp": whatsapp_connector}
+        module = senders.get(connector_id.strip().lower())
+        if not module:
+            return {"ok": False, "error": f"Connector '{connector_id}' does not support send_message."}
+        return module.send_message(target, text, dry_run=dry_run)
 
 
 _mgr = ConnectorManager()

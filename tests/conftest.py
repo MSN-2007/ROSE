@@ -21,6 +21,8 @@ import core.llm_client
 import core.model_telemetry
 import memory.config_manager
 import memory.memory_manager
+import skills.catalog.hardware_controller
+import skills.catalog.model_selector
 import skills.manager
 
 
@@ -41,6 +43,8 @@ def isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         (core.learning, "LESSONS_FILE", tmp_path / "lessons.json"),
         (core.agent_skills, "LEARNED_DIR", tmp_path / "learned"),
         (skills.manager, "_STATE_FILE", tmp_path / "skills_state.json"),
+        (skills.catalog.hardware_controller, "KB_FILE", tmp_path / "hardware_kb.json"),
+        (skills.catalog.model_selector, "BENCHMARK_FILE", tmp_path / "benchmarks.json"),
         (actions.local_rag, "_embed", lambda texts: None),
     ):
         assert hasattr(module, name), f"{module.__name__}.{name} moved; tests would touch real data"
