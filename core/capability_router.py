@@ -312,15 +312,30 @@ Respond ONLY with valid JSON:
 
         handler = self._handlers.get(key)
         if handler:
-            return handler(req)
+            return self._gated(handler, req)
 
         # Fallback intent matching
         for (i, t), h in self._handlers.items():
             if i == req.intent.lower() and (t == req.target_type.lower() or req.target_type in ("unknown", "topic")):
-                return h(req)
+                return self._gated(h, req)
 
         # Unknown capability: Hand off to Autonomous Skill Synthesizer / User Prompt
         return f"ROSE does not currently have a capability for '{req.intent} {req.target_type}'. Would you like me to research and learn this skill?"
+
+    _READ_ONLY = {"list", "read", "search", "search_news"}
+    _REVERSIBLE = {"launch", "open", "set", "increase", "decrease", "mute", "unmute", "screenshot", "lock"}
+
+    def _gated(self, handler: Callable[..., str], req: SemanticRequest) -> str:
+        """Run a handler through the security broker; anything not known to be harmless waits for approval."""
+        from actions.security_broker import get_security_broker
+        intent = req.intent.lower()
+        # tool names the broker already ranks: Tier 0, Tier 1, and Tier 2 for the rest
+        tool = "web_search" if intent in self._READ_ONLY else "open_app" if intent in self._REVERSIBLE else "delete_file"
+        res = get_security_broker().request_execution(
+            tool, f"{req.intent} {req.target or req.target_type}", {"target": req.target}, lambda: handler(req))
+        if res["status"] == "pending_approval":
+            return f"Waiting for your approval: {req.intent} {req.target or req.target_type}."
+        return str(res.get("result") or res.get("error") or "Done.")
 
     # ── Concrete Capability Executions ────────────────────────────────────────
 

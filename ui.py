@@ -10,8 +10,11 @@ import sys
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 import psutil
+
+from memory.config_manager import get_mode, is_configured, update_config
 
 if platform.system() == "Windows":
     _WIN_HIDE: dict = {"creationflags": subprocess.CREATE_NO_WINDOW}
@@ -351,7 +354,7 @@ class _SysMetrics:
 _metrics = _SysMetrics()
 
 class HudCanvas(QWidget):
-    def __init__(self, face_path: str, assistant_name: str = "J.A.R.V.I.S", parent=None):
+    def __init__(self, face_path: str, assistant_name: str = "ROSE", parent=None):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
         self.setMinimumSize(300, 300)
@@ -1065,15 +1068,15 @@ class SetupOverlay(QWidget):
             w.setStyleSheet(f"color: {color}; background: transparent;")
             return w
 
-        layout.addWidget(_lbl("◈  INITIALISATION REQUIRED", 13, True))
-        layout.addWidget(_lbl("Configure J.A.R.V.I.S. before first boot.", 9, color=C.PRI_DIM))
+        layout.addWidget(_lbl("Welcome to ROSE", 15, True))
+        layout.addWidget(_lbl("Leave the key empty to keep everything on this computer.", 9, color=C.TEXT_MED))
         layout.addSpacing(6)
 
         sep = QFrame(); sep.setFrameShape(QFrame.Shape.HLine)
         sep.setStyleSheet(f"color: {C.BORDER};"); layout.addWidget(sep)
         layout.addSpacing(4)
 
-        layout.addWidget(_lbl("GEMINI API KEY", 8, color=C.TEXT_DIM,
+        layout.addWidget(_lbl("Gemini API key (optional, sends voice to Google)", 8, color=C.TEXT_DIM,
                                align=Qt.AlignmentFlag.AlignLeft))
         self._key_input = QLineEdit()
         self._key_input.setEchoMode(QLineEdit.EchoMode.Password)
@@ -1094,7 +1097,7 @@ class SetupOverlay(QWidget):
         sep2.setStyleSheet(f"color: {C.BORDER};"); layout.addWidget(sep2)
         layout.addSpacing(4)
 
-        layout.addWidget(_lbl("OPERATING SYSTEM", 8, color=C.TEXT_DIM,
+        layout.addWidget(_lbl("Operating system", 8, color=C.TEXT_DIM,
                                align=Qt.AlignmentFlag.AlignLeft))
         det_name = {"windows": "Windows", "mac": "macOS", "linux": "Linux"}[detected]
         layout.addWidget(_lbl(f"Auto-detected: {det_name}", 8, color=C.ACC2,
@@ -1114,7 +1117,7 @@ class SetupOverlay(QWidget):
         self._sel(detected)
         layout.addSpacing(12)
 
-        init_btn = QPushButton("▸  INITIALISE SYSTEMS")
+        init_btn = QPushButton("Start privately")
         init_btn.setFont(QFont("Courier New", 10, QFont.Weight.Bold))
         init_btn.setFixedHeight(36)
         init_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -1128,6 +1131,8 @@ class SetupOverlay(QWidget):
             }}
         """)
         init_btn.clicked.connect(self._submit)
+        self._key_input.textChanged.connect(
+            lambda t: init_btn.setText("Start with Gemini" if t.strip() else "Start privately"))
         layout.addWidget(init_btn)
 
     def _sel(self, key: str):
@@ -1153,11 +1158,9 @@ class SetupOverlay(QWidget):
 
     def _submit(self):
         key = self._key_input.text().strip()
-        if not key:
+        if key and len(key) < 16:   # a mistyped key, not an empty one
             self._key_input.setStyleSheet(
-                self._key_input.styleSheet() +
-                f" QLineEdit {{ border: 1px solid {C.RED}; }}"
-            )
+                self._key_input.styleSheet() + f" QLineEdit {{ border: 1px solid {C.RED}; }}")
             return
         self.done.emit(key, self._sel_os)
 
@@ -1511,6 +1514,49 @@ class ClipboardPanel(QWidget):
         self._dismiss_timer.start(8000)
 
 
+class ApprovalOverlay(QWidget):
+    """Asks the user to approve or reject one Tier 2-3 action."""
+
+    decided = pyqtSignal(str, bool)
+    _OW, _OH = 500, 240
+
+    def __init__(self, entry: dict[str, Any], parent=None):
+        super().__init__(parent)
+        self.action_id = entry["id"]
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setStyleSheet(f"ApprovalOverlay {{ background: #04121a; border: 2px solid {C.ACC2}; border-radius: 8px; }}")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(22, 18, 22, 18)
+        title = QLabel("ROSE needs your approval")
+        title.setStyleSheet(f"color: {C.ACC2}; font-size: 17px; font-weight: 600; background: transparent;")
+        body = QLabel(str(entry.get("description", "")))
+        body.setTextFormat(Qt.TextFormat.PlainText)   # tool arguments must never render as HTML
+        body.setWordWrap(True)
+        body.setAlignment(Qt.AlignmentFlag.AlignTop)
+        body.setStyleSheet(f"color: {C.TEXT}; font-size: 14px; background: transparent;")
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setStyleSheet("background: transparent;")
+        scroll.setWidget(body)
+        note = QLabel("This can't be undone." if entry.get("tier") == 3 else "This changes or sends something.")
+        note.setStyleSheet(f"color: {C.TEXT_MED}; font-size: 12px; background: transparent;")
+        row = QHBoxLayout()
+        for text, ok, fg in (("Approve", True, C.GREEN), ("Reject", False, C.RED)):
+            btn = QPushButton(text)
+            btn.setFixedHeight(36)
+            btn.setAutoDefault(False)   # Enter must not approve by accident
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setStyleSheet(f"QPushButton {{ color: {fg}; background: transparent; border: 1px solid {fg};"
+                              f" border-radius: 5px; font-size: 14px; }} QPushButton:hover {{ background: {C.PANEL2}; }}")
+            btn.clicked.connect(lambda _, v=ok: self.decided.emit(self.action_id, v))
+            row.addWidget(btn)
+        layout.addWidget(title)
+        layout.addWidget(scroll, 1)
+        layout.addWidget(note)
+        layout.addLayout(row)
+
+
 class RemoteKeyOverlay(QWidget):
     """Floating overlay — QR code for instant phone pairing + manual key fallback."""
 
@@ -1767,7 +1813,8 @@ class ModelObservabilityWidget(QWidget):
             }}
             QPushButton:hover {{ border-color: {C.PRI}; color: {C.WHITE}; }}
         """)
-        self._mode_btn.clicked.connect(self._cycle_mode)
+        self._mode_btn.setEnabled(False)
+        self._show_mode()
         hdr.addWidget(self._mode_btn)
         lay.addLayout(hdr)
 
@@ -1894,18 +1941,9 @@ class ModelObservabilityWidget(QWidget):
 
         lay.addStretch()
 
-    def _cycle_mode(self):
-        modes = ["AUTO", "LOCAL", "API"]
-        cur = self._mode_btn.text().replace("MODE: ", "")
-        idx = (modes.index(cur) + 1) % len(modes) if cur in modes else 0
-        new_mode = modes[idx]
-        self._mode_btn.setText(f"MODE: {new_mode}")
-        if new_mode == "LOCAL":
-            self._mode_btn.setStyleSheet(f"color: {C.GREEN}; background: {C.PANEL2}; border: 1px solid {C.BORDER_A}; border-radius: 3px; padding: 1px 4px;")
-        elif new_mode == "API":
-            self._mode_btn.setStyleSheet(f"color: {C.ACC2}; background: {C.PANEL2}; border: 1px solid {C.BORDER_A}; border-radius: 3px; padding: 1px 4px;")
-        else:
-            self._mode_btn.setStyleSheet(f"color: {C.PRI}; background: {C.PANEL2}; border: 1px solid {C.BORDER_A}; border-radius: 3px; padding: 1px 4px;")
+    def _show_mode(self) -> None:
+        """Show the engine in use; it is changed in the dashboard's Settings."""
+        self._mode_btn.setText("MODE: CLOUD" if get_mode() == "gemini" else "MODE: LOCAL")
 
     def _cycle_range(self):
         ranges = ["LIVE", "1H", "TODAY", "7D", "30D"]
@@ -2044,6 +2082,8 @@ class MainWindow(QMainWindow):
     _camera_sig     = pyqtSignal(bytes)      # show camera frame preview (small overlay)
     _cam_stream_sig = pyqtSignal(bool)       # True=start live stream, False=stop
     _cam_frame_sig  = pyqtSignal(bytes)      # live camera frame → HUD area
+    _phone_sig      = pyqtSignal()           # a phone finished pairing (thread-safe)
+    _approval_sig   = pyqtSignal(dict)       # an action needs approval (thread-safe)
     _clipboard_sig  = pyqtSignal(str)        # clipboard text changed (thread-safe)
 
     def __init__(self, face_path: str):
@@ -2060,7 +2100,7 @@ class MainWindow(QMainWindow):
         if _ui_color and _ui_color.lower() != DEFAULT_UI_COLOR:
             apply_ui_accent(_ui_color)
 
-        self.setWindowTitle(f"{_display} — MARK XLIX")
+        self.setWindowTitle(f"{_display}")
         self.setMinimumSize(_MIN_W, _MIN_H)
         self.resize(_DEFAULT_W, _DEFAULT_H)
 
@@ -2189,6 +2229,13 @@ class MainWindow(QMainWindow):
         self._cam_stream_sig.connect(self._on_cam_stream)
         self._cam_frame_sig.connect(self._on_cam_frame)
         self._clipboard_sig.connect(self._show_clipboard_panel)
+        self._approvals: list[dict[str, Any]] = []
+        self._approval_overlay: ApprovalOverlay | None = None
+        self._approval_sig.connect(self._queue_approval)
+        self._phone_sig.connect(self.notify_phone_connected)
+        self._approval_timer = QTimer(self)
+        self._approval_timer.timeout.connect(self._sync_approvals)
+        self._approval_timer.start(1500)
         self._cam_stop = threading.Event()
 
         # Camera preview overlay (child of central widget, positioned in resizeEvent)
@@ -2405,7 +2452,7 @@ class MainWindow(QMainWindow):
             sc.TargetPath       = target
             sc.Arguments        = f'"{args}"'
             sc.WorkingDirectory = work_dir
-            sc.Description      = "J.A.R.V.I.S AI Assistant"
+            sc.Description      = "ROSE AI Assistant"
             sc.IconLocation     = icon_loc
             sc.save()
             return
@@ -2420,7 +2467,7 @@ class MainWindow(QMainWindow):
             f'sc.TargetPath = "{target}"',
             f'sc.Arguments = Chr(34) & "{args}" & Chr(34)',
             f'sc.WorkingDirectory = "{work_dir}"',
-            'sc.Description = "J.A.R.V.I.S AI Assistant"',
+            'sc.Description = "ROSE AI Assistant"',
             f'sc.IconLocation = "{icon_loc}"',
             'sc.Save',
         ])
@@ -2543,14 +2590,14 @@ class MainWindow(QMainWindow):
             if _os == "Windows":
                 pythonw  = python.parent / "pythonw.exe"
                 target   = str(pythonw if pythonw.exists() else python)
-                lnk      = str(desktop / "J.A.R.V.I.S.lnk")
+                lnk      = str(desktop / "ROSE.lnk")
                 icon_loc = str(ico_path) if ico_path.exists() else f"{target},0"
                 self._create_lnk_windows(lnk, target, str(script),
                                          str(script.parent), icon_loc)
 
             # ── macOS — proper .app bundle (no Terminal window) ───────────────
             elif _os == "Darwin":
-                app     = desktop / "J.A.R.V.I.S.app"
+                app     = desktop / "ROSE.app"
                 mac_dir = app / "Contents" / "MacOS"
                 res_dir = app / "Contents" / "Resources"
                 mac_dir.mkdir(parents=True, exist_ok=True)
@@ -2558,7 +2605,7 @@ class MainWindow(QMainWindow):
 
                 # Launcher executable (bash — runs as background process,
                 # macOS does NOT open Terminal for executables inside .app bundles)
-                launcher = mac_dir / "JARVIS"
+                launcher = mac_dir / "ROSE"
                 launcher.write_text(
                     "#!/usr/bin/env bash\n"
                     f'cd "{script.parent}"\n'
@@ -2573,10 +2620,10 @@ class MainWindow(QMainWindow):
                     '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
                     '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
                     '<plist version="1.0"><dict>\n'
-                    '  <key>CFBundleExecutable</key><string>JARVIS</string>\n'
+                    '  <key>CFBundleExecutable</key><string>ROSE</string>\n'
                     '  <key>CFBundleIdentifier</key>'
                     '<string>com.jarvis.assistant</string>\n'
-                    '  <key>CFBundleName</key><string>J.A.R.V.I.S</string>\n'
+                    '  <key>CFBundleName</key><string>ROSE</string>\n'
                     '  <key>CFBundlePackageType</key><string>APPL</string>\n'
                     '  <key>CFBundleVersion</key><string>1.0</string>\n'
                     '</dict></plist>\n'
@@ -2614,10 +2661,10 @@ class MainWindow(QMainWindow):
                         png_path = ico_path  # fallback to .ico
 
                 icon_line = f"Icon={png_path}\n" if png_path.exists() else ""
-                desk = desktop / "J.A.R.V.I.S.desktop"
+                desk = desktop / "ROSE.desktop"
                 desk.write_text(
                     "[Desktop Entry]\n"
-                    "Name=J.A.R.V.I.S\n"
+                    "Name=ROSE\n"
                     f"Exec={python} {script}\n"
                     f"Path={script.parent}\n"
                     "Type=Application\n"
@@ -2740,8 +2787,6 @@ class MainWindow(QMainWindow):
             l.setStyleSheet(f"color: {color}; background: transparent;")
             return l
 
-        lay.addWidget(_badge("MARK XLIX", C.PRI_DIM))
-        lay.addSpacing(8)
         self._drawer_btn = QPushButton("⚙")
         self._drawer_btn.setFixedSize(26, 26)
         self._drawer_btn.setFont(QFont("Courier New", 11))
@@ -2769,7 +2814,7 @@ class MainWindow(QMainWindow):
         mid.addWidget(self._title_lbl)
         _sub_text = ("Just A Rather Very Intelligent System"
                      if _disp in ("JARVIS", "J.A.R.V.I.S")
-                     else ("Real-time Omnipresent System Engine" if _disp == "ROSE" else "Personal AI Assistant"))
+                     else ("Your personal assistant" if _disp == "ROSE" else "Personal AI Assistant"))
         self._sub_lbl = QLabel(_sub_text)
         self._sub_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._sub_lbl.setFont(QFont("Courier New", 7))
@@ -2882,9 +2927,8 @@ class MainWindow(QMainWindow):
         lay.addStretch()
 
         for txt, col in [
-            ("AI CORE\nACTIVE",  C.GREEN),
-            ("SEC\nCLEARED",     C.PRI),
-            ("PROTOCOL\nXLIX",   C.TEXT_DIM),
+            ("CLOUD MODE\nGoogle Gemini" if get_mode() == "gemini" else "LOCAL MODE\nOn this computer",
+             C.ACC2 if get_mode() == "gemini" else C.GREEN),
         ]:
             lbl = QLabel(txt)
             lbl.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
@@ -3267,6 +3311,45 @@ class MainWindow(QMainWindow):
             )
             threading.Thread(target=self.on_text_command, args=(msg,), daemon=True).start()
 
+    def _queue_approval(self, entry: dict[str, Any]) -> None:
+        self._approvals.append(entry)
+        self._next_approval()
+
+    def _next_approval(self) -> None:
+        if self._approval_overlay or not self._approvals:
+            return
+        cw, ow, oh = self.centralWidget(), ApprovalOverlay._OW, ApprovalOverlay._OH
+        ov = ApprovalOverlay(self._approvals.pop(0), cw)
+        ov.setGeometry((cw.width() - ow) // 2, (cw.height() - oh) // 2, ow, oh)
+        ov.decided.connect(self._decide_approval)
+        ov.show()
+        ov.raise_()
+        self._approval_overlay = ov
+
+    def _close_approval(self) -> None:
+        if self._approval_overlay:
+            self._approval_overlay.hide()
+            self._approval_overlay.deleteLater()
+            self._approval_overlay = None
+        self._next_approval()
+
+    def _decide_approval(self, action_id: str, approved: bool) -> None:
+        from actions.security_broker import get_security_broker
+        broker = get_security_broker()
+        fn = broker.approve_action if approved else broker.reject_action
+        threading.Thread(target=fn, args=(action_id, "desktop"), daemon=True).start()
+        self._close_approval()
+
+    def _sync_approvals(self) -> None:
+        """Drop prompts already answered by voice or on the dashboard, or expired."""
+        if not self._approvals and not self._approval_overlay:
+            return
+        from actions.security_broker import get_security_broker
+        waiting = {e["id"] for e in get_security_broker().get_pending_approvals()}
+        self._approvals = [e for e in self._approvals if e["id"] in waiting]
+        if self._approval_overlay and self._approval_overlay.action_id not in waiting:
+            self._close_approval()
+
     def notify_phone_connected(self) -> None:
         if self._remote_overlay and self._remote_overlay.isVisible():
             self._remote_overlay.mark_connected()
@@ -3468,7 +3551,7 @@ class MainWindow(QMainWindow):
         """Update all name/theme-dependent UI elements and persist to config."""
         self._assistant_name = name.strip() or "ROSE"
         display = self._assistant_name.upper()
-        self.setWindowTitle(f"{display} — MARK XLIX")
+        self.setWindowTitle(f"{display}")
         self._title_lbl.setText(display)
         if display in ("JARVIS", "J.A.R.V.I.S"):
             self._sub_lbl.setText("Just A Rather Very Intelligent System")
@@ -3486,12 +3569,10 @@ class MainWindow(QMainWindow):
                 color_changed = old["PRI"] != C.PRI
 
         try:
-            data = _read_full_config()
-            data["assistant_name"] = self._assistant_name
-            data["user_name"] = user_name.strip()
+            data = {"assistant_name": self._assistant_name, "user_name": user_name.strip()}
             if ui_color:
                 data["ui_color"] = ui_color.strip().lower()
-            API_FILE.write_text(json.dumps(data, indent=4), encoding="utf-8")
+            update_config(data)
             self._log.append_log(f"SYS: Identity updated — {display}")
             if color_changed:
                 self._log.append_log(f"SYS: UI colour applied — {ui_color}")
@@ -3565,8 +3646,7 @@ class MainWindow(QMainWindow):
         txt = self._input.text().strip()
         if not txt: return
         self._input.clear()
-        self._log.append_log(f"You: {txt}")
-        if self.on_text_command:
+        if self.on_text_command:   # the engine logs the message once it accepts it
             threading.Thread(target=self.on_text_command, args=(txt,), daemon=True).start()
 
     def _apply_state(self, state: str):
@@ -3574,12 +3654,7 @@ class MainWindow(QMainWindow):
         self.hud.speaking = (state == "SPEAKING")
 
     def _check_config(self) -> bool:
-        if not API_FILE.exists(): return False
-        try:
-            d = json.loads(API_FILE.read_text(encoding="utf-8"))
-            return bool(d.get("mode") == "local" or d.get("gemini_api_key")) and bool(d.get("os_system"))
-        except Exception:
-            return False
+        return API_FILE.exists() and is_configured()
 
     def _show_setup(self):
         ov = SetupOverlay(self.centralWidget())
@@ -3595,11 +3670,10 @@ class MainWindow(QMainWindow):
         self._overlay = ov
 
     def _on_setup_done(self, key: str, os_name: str):
-        os.makedirs(CONFIG_DIR, exist_ok=True)
-        API_FILE.write_text(
-            json.dumps({"gemini_api_key": key, "os_system": os_name}, indent=4),
-            encoding="utf-8",
-        )
+        patch = {"os_system": os_name, "mode": "gemini" if key else "local"}
+        if key:
+            patch["gemini_api_key"] = key
+        update_config(patch)   # merges, so other settings survive
         self._ready = True
         if self._overlay:
             self._overlay.hide()
@@ -3663,7 +3737,11 @@ class JarvisUI:
         self._win.on_interrupt = cb
 
     def notify_phone_connected(self) -> None:
-        self._win.notify_phone_connected()
+        self._win._phone_sig.emit()
+
+    def show_approval(self, entry: dict[str, Any]) -> None:
+        """Thread-safe: ask the user to approve an action."""
+        self._win._approval_sig.emit(entry)
 
     def set_state(self, state: str):
         self._win._state_sig.emit(state)

@@ -74,13 +74,7 @@ class ModelTelemetryManager:
         self.current_output_tokens: int = 0
         self.current_context_tokens: int = 0
         self.current_context_limit: int = 32768
-        self.context_breakdown: dict[str, int] = {
-            "system_prompt": 450,
-            "conversation": 1200,
-            "tool_calls": 350,
-            "rag_context": 0,
-            "current_request": 150,
-        }
+        self.context_breakdown: dict[str, int] = {}
 
         # Subscribers for live websocket / Qt signals
         self._listeners: list[Any] = []
@@ -279,7 +273,7 @@ class ModelTelemetryManager:
         avg_local_lat_s = round((local_latency_sum / local_latency_count) / 1000.0, 2) if local_latency_count > 0 else 0.0
 
         # Context metrics
-        ctx_tokens = self.current_context_tokens or (self.current_input_tokens if self.current_input_tokens > 0 else 1850)
+        ctx_tokens = self.current_context_tokens or self.current_input_tokens
         ctx_limit = self.current_context_limit or 32768
         ctx_pct = round((ctx_tokens / ctx_limit) * 100, 1) if ctx_limit > 0 else 0.0
 
