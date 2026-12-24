@@ -536,4 +536,4 @@
 - An idle job runs once, without speaking, and is marked done as it starts.
 - Where a computer can't report the last key or mouse use, ROSE goes by its own ten quiet minutes.
 **Open questions / blockers:** Every item left in FEATURES.md is a proposal that needs the user's yes.
-**Next recommended task:** Run the tests on Windows and macOS by opening a pull request.
+**Next recommended task:** Try the idle queue and the microphone on a real Windows computer. Windows is the only target now.

@@ -224,7 +224,7 @@ Copy and append this template under **Agent Activity Log** (newest entries at th
 - **Handoff / Next Step:** Measure and tune the model on a graphics card. The lock table lists the files for that work.
 
 ### [2026-12-24 19:00 UTC] — 404Vardan (cloud session) — File tool repairs, honest results, jobs that wait for idle time
-- **Branch / Commit:** `claude/wonderful-goldberg-9x489j` (not merged)
+- **Branch / Commit:** `main`
 - **Scope:** Called every tool and Python skill with ordinary and missing arguments, then fixed what failed. New schedule type `idle`.
 - **Files Touched:** `actions/file_processor.py`, `core/stt.py`, `actions/idle.py`, `actions/task_scheduler.py`, `actions/computer_settings.py`, `core/tool_dispatcher.py`, `core/fast_intents.py`, `skills/manager.py`, `skills/catalog/speedtest_runner.py`, `main.py`, `dashboard/static/app.js`, `requirements.txt`, `tests/test_files.py`, `tests/test_idle_and_honest_results.py`
 - **Verification:** The full test suite on Linux, 431 passed and 4 skipped. Whisper on a real recording. The idle queue in a browser with a stand-in model.
@@ -234,4 +234,4 @@ Copy and append this template under **Agent Activity Log** (newest entries at th
   - Do not use `faster_whisper.decode_audio`: it breaks with the current `av`. Use `core.stt.read_audio`.
   - A tool that fails must raise, not return a sentence. Otherwise an instant command answers "Volume's at 30%" when nothing changed.
   - A call that needs approval but lacks a required detail goes back to the model and never reaches the user.
-- **Handoff / Next Step:** Windows and macOS tests only run on `main` or a pull request, so they have not run on this branch.
+- **Handoff / Next Step:** Merged to `main`. Windows: 433 passed, 4 skipped. The user then asked for Windows only, so macOS was removed from the automatic tests.

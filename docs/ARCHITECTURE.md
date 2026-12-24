@@ -218,4 +218,4 @@ flowchart LR
 
 ## What the tests don't cover
 
-`python run_tests.py` uses temporary files and stand-ins for every outside service. `python -m evals.run` measures a real language model. The tests do not cover microphones, speakers, accounts, Tailscale, exo, phones, Windows or macOS.
+`python run_tests.py` uses temporary files and stand-ins for every outside service. `python -m evals.run` measures a real language model. The tests do not cover microphones, speakers, accounts, Tailscale, exo or phones. They run on Windows after every push.

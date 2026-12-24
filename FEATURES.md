@@ -47,7 +47,7 @@ Agents: only build items under "Core roadmap." Items under "Proposed additions" 
 
 ## Phase 4 — Cluster, Agents & Data Connectors
 - [~] `exo` cluster: ROSE finds it, loads a model across the computers and uses it (tested against a stand-in; not yet tried on the 4x M5) (ref: core/cluster.py)
-- [x] Queue heavy jobs for idle time (tried on Linux with a shortened wait; reading the last key or mouse use is not yet tried by hand on Windows or macOS) (ref: actions/idle.py, actions/task_scheduler.py)
+- [x] Queue heavy jobs for idle time (tried on Linux with a shortened wait; reading the last key or mouse use is not yet tried by hand on Windows) (ref: actions/idle.py, actions/task_scheduler.py)
 - [x] File tool: PDF, Word, spreadsheets, XML, recordings, video, archives, with tests on real files (ref: actions/file_processor.py)
 - [x] Task scheduler — cron/interval/once scheduled background execution (ref: OpenJarvis scheduler)
 - [x] Personal data source connectors — Gmail, GCalendar, Slack, Notion, RSS, Obsidian, Home Assistant (GDrive not built) (ref: OpenJarvis connectors)
@@ -67,7 +67,7 @@ Agents: only build items under "Core roadmap." Items under "Proposed additions" 
 ## Phase 5 — Alpha/beta, hardening & Observability
 - [x] End-to-end command testing across all tool tiers (ref: tests/)
 - [x] Apps open without a shell, and quiet actions wait for approval after ROSE reads outside text (ref: core/outside_text.py)
-- [x] Tests run on Windows and macOS after every push (ref: .github/workflows/tests.yml)
+- [x] Tests run on Windows after every push (ref: .github/workflows/tests.yml)
 - [x] Security audit pass on Tier 2/3 code paths (ref: actions/security_broker.py)
 - [x] Latency optimization (streaming TTS, sentence-boundary chunking)
 - [x] Resource/thermal monitoring dashboard with telemetry alerts (ref: Mark-L)
