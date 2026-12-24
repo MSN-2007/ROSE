@@ -10,8 +10,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from core.agent_skills import skills_prompt
-from core.learning import lessons_prompt
+from core.agent_skills import match_skill, skills_prompt
+from core.learning import lessons_prompt, reliability_prompt
 from core.tool_declarations import openai_schema
 from memory.config_manager import load_api_keys
 from memory.memory_manager import format_memory_for_prompt, load_memory
@@ -20,7 +20,8 @@ PROMPT_PATH = Path(__file__).resolve().parent / "prompt.txt"
 _FALLBACK = "You are ROSE, a personal assistant. Be concise. Use your tools; never pretend an action happened."
 
 
-def build_system_prompt() -> str:
+def build_system_prompt(request: str = "") -> str:
+    """The full system prompt. With a request, a skill that clearly fits it is pointed out."""
     cfg = load_api_keys()
     name = str(cfg.get("assistant_name") or "ROSE").strip()
     user = str(cfg.get("user_name") or "").strip()
@@ -35,8 +36,10 @@ def build_system_prompt() -> str:
         f"[CURRENT DATE & TIME]\nIt is {datetime.now().astimezone():%A, %d %B %Y, %H:%M (UTC%z)}.\n",
         f"[IDENTITY]\nYour name is {name}. {address}\n",
         f"[CODE WORKSPACE]\n{workspace()}\n",
-        base, format_memory_for_prompt(load_memory()), lessons_prompt(), skills_prompt(),
+        base, format_memory_for_prompt(load_memory()), lessons_prompt(), reliability_prompt(), skills_prompt(),
     ]
+    if request and (skill := match_skill(request)):
+        parts.append(f"[THIS REQUEST]\nThe skill '{skill}' looks right for it. If you agree, call use_skill with that name first.\n")
     return "\n".join(p for p in parts if p)
 
 
@@ -79,6 +82,10 @@ _HINTS = {
     "forget_memory": "forget delete remove memory",
     "close_camera": "camera close", "shutdown_jarvis": "goodbye bye exit quit shutdown stop",
 }
+
+
+def tools_named(names: set[str]) -> list[dict[str, Any]]:
+    return [t for t in openai_schema() if t["function"]["name"] in names]
 
 
 def select_tools(text: str, recent: list[str] | None = None, limit: int = 16) -> list[dict[str, Any]]:

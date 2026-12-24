@@ -6,6 +6,7 @@ display. It has the same members as ui.JarvisUI; the web dashboard is the screen
 """
 from __future__ import annotations
 
+import sys
 import threading
 from typing import Any, Callable
 
@@ -46,7 +47,11 @@ class HeadlessUI:
         self.state = state
 
     def write_log(self, text: str) -> None:
-        print(text, flush=True)
+        # Chat goes to the console only; the log file keeps system lines and errors.
+        out = sys.stdout if text.startswith(("SYS:", "ERR:")) else sys.__stdout__
+        if out:
+            print(text, file=out, flush=True)
 
     def show_content(self, title: str, text: str) -> None:
-        print(f"── {title} ──\n{text}", flush=True)
+        if sys.__stdout__:
+            print(f"── {title} ──\n{text}", file=sys.__stdout__, flush=True)

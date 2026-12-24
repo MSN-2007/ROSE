@@ -130,7 +130,16 @@ const STATUS = { offline: "Reconnecting to ROSE…", idle: "Ready", listening: "
 function setState(state) {
   rose.state = state;
   if ($("status")) $("status").textContent = STATUS[state];
+  sendButton();
   if (reduced) { rose.open = TARGET[state]; requestAnimationFrame(animate); scene?.refresh(); }
+}
+// While ROSE works, Send becomes Stop. Typing a follow-up turns it back.
+function sendButton() {
+  const button = $("send");
+  if (!button) return;
+  const stop = (rose.state === "thinking" || rose.state === "speaking") && !$("message").value.trim();
+  button.textContent = stop ? "Stop" : "Send";
+  button.dataset.stop = stop ? "1" : "";
 }
 const rest = () => setState(mic || dictation ? "listening" : "idle");
 
@@ -211,7 +220,6 @@ function handle(ev) {
     case "delta": draft = (draft ? draft + " " : "") + ev.text; renderLog(); break;
     case "tool": showTool(ev); break;
     case "approval": settleStep(ev); void refreshPending(); if (current === "approvals") void show("approvals", false); break;
-    case "reset": items = []; draft = null; renderLog(); break;
   }
 }
 // Each step ROSE takes shows as one line that updates when it finishes.
@@ -386,10 +394,28 @@ function renderLog() {
   if (follow) log.scrollTop = log.scrollHeight;
 }
 
+const RUN = { running: "Working", waiting: "Needs approval", done: "Done", failed: "Failed", stopped: "Stopped" };
+const took = (s) => (s < 1 ? `${Math.round(s * 1000)} ms` : s < 90 ? `${s.toFixed(1)} s` : `${Math.round(s / 60)} min`);
+const tone = (status) => ({ done: "good", success: "good", failed: "bad", error: "bad" }[status] || "");
+function runList(runs, none = "Nothing yet. Each request you make shows up here with the steps ROSE took.") {
+  return rows(runs, (r) => h("li", {}, h("details", { class: "run" },
+    h("summary", {}, r.request.slice(0, 140), h("span", { class: "hint" }, ` ${when(r.started * 1000)}, ${took(r.seconds)}${r.source === "schedule" ? ", scheduled" : ""}`)),
+    r.skill && h("p", { class: "hint" }, `Followed the skill: ${r.skill.replaceAll("-", " ")}`),
+    r.steps.length ? h("ol", {}, r.steps.map((s) => h("li", {}, h("details", {},
+      h("summary", {}, s.tool_name.replaceAll("_", " "), h("span", { class: tone(s.status) }, s.status === "error" ? " failed" : " done"), h("span", { class: "hint" }, ` ${took(s.latency_ms / 1000)}`)),
+      h("pre", {}, `${JSON.stringify(s.parameters, null, 2)}\n\n${s.result}`))))) : h("p", { class: "hint" }, "No tools were needed."),
+    r.reply && h("div", {}, rich(r.reply))), h("span", { class: tone(r.status) }, RUN[r.status] || r.status)), none);
+}
+function chatList(chats, none = "No past conversations yet.") {
+  return rows(chats, (c) => li(c.title, `${when(c.updated * 1000)}, ${c.messages} ${c.messages === 1 ? "message" : "messages"}`,
+    c.current ? h("span", { class: "hint" }, "Open now") : h("button", { onclick: () => act(api(`/api/conversations/${c.id}/open`, { method: "POST" }), "Opened.", false).then(() => show("chat")) }, "Open"),
+    remove("Delete", `/api/conversations/${c.id}`)), none);
+}
+
 const IDEAS = ["Build me a snake game in Python", "Write a cover letter with me", "Research the best budget laptops", "Plan my day"];
 const views = {
   chat: { name: "Chat", wide: true, async draw() {
-    const input = h("textarea", { id: "message", rows: 1, placeholder: "Ask or tell ROSE anything", "aria-label": "Message", oninput() { this.style.height = "auto"; this.style.height = `${this.scrollHeight}px`; } });
+    const input = h("textarea", { id: "message", rows: 1, placeholder: "Ask or tell ROSE anything", "aria-label": "Message", oninput() { this.style.height = "auto"; this.style.height = `${this.scrollHeight}px`; sendButton(); } });
     const send = async (text) => {
       text = text.trim();
       if (!text) return;
@@ -411,14 +437,21 @@ const views = {
       h("div", { class: "bloom" }, (rose.slot = roseCanvas()), h("h1", {}, "What should we make?"), h("p", { id: "status" }, STATUS[rose.state]),
         h("div", { class: "ideas" }, IDEAS.map((t) => h("button", { onclick: () => send(t) }, t)))),
       h("div", { id: "log", class: "log", role: "log", "aria-live": "polite" }),
-      h("form", { class: "composer", onsubmit: (e) => { e.preventDefault(); send(input.value); } },
+      h("form", { class: "composer", onsubmit: (e) => {
+        e.preventDefault();
+        if (!$("send").dataset.stop) { void send(input.value); return; }
+        globalThis.speechSynthesis?.cancel();
+        void api("/api/interrupt", { method: "POST" });
+        $("status").textContent = "Stopping…";
+      } },
         h("button", { type: "button", class: "plain", onclick: () => picker.click() }, "Add file"), picker, input,
         h("button", { type: "button", id: "dictate", title: "Speak and it is typed for you (Ctrl+M)", onclick: toggleDictation }, "Dictate"),
-        h("button", { type: "button", id: "mic", title: "Have a spoken conversation", onclick: toggleMic }, "Talk"), h("button", { class: "primary" }, "Send")),
+        h("button", { type: "button", id: "mic", title: "Have a spoken conversation", onclick: toggleMic }, "Talk"), h("button", { id: "send", class: "primary" }, "Send")),
       h("div", { class: "under" },
         h("button", { class: "plain", onclick: (e) => { const on = !speakReplies(); localStorage.setItem("rose_speak", on ? "1" : "0"); if (!on) speechSynthesis.cancel(); e.target.textContent = on ? "Reading replies aloud" : "Read replies aloud"; } }, speakReplies() ? "Reading replies aloud" : "Read replies aloud"),
-        h("button", { class: "plain", onclick: () => act(api("/api/conversation/reset", { method: "POST" }), "Started a new conversation.", false) }, "New conversation")));
-  }, after() { renderLog(); const l = $("log"); l.scrollTop = l.scrollHeight; micButtons(); } },
+        h("button", { class: "plain", onclick: () => act(api("/api/conversation/reset", { method: "POST" }), "Started a new conversation.", false) }, "New conversation"),
+        h("button", { class: "plain", onclick: () => show("activity") }, "Past conversations")));
+  }, after() { renderLog(); const l = $("log"); l.scrollTop = l.scrollHeight; micButtons(); sendButton(); } },
 
   approvals: { name: "Approvals", async draw() {
     const [now, past] = await Promise.all([api("/api/security/pending"), api("/api/security/audit")]);
@@ -461,7 +494,7 @@ const views = {
         rows(learned.lessons, (l) => li(l.text, when(l.created), remove("Forget", `/api/learning/${l.id}`)), "Nothing yet. Correct ROSE or tell it how you like things, and it will remember here."),
         h("details", {}, h("summary", {}, "Teach it a rule"), form("Teach", (v) => act(api("/api/learning", { body: v }), "Learned."), field("Rule", "text", { required: true, placeholder: "Always answer in metric units" })))),
       block("Know-how", h("p", { class: "hint" }, "Step-by-step instructions, in the open SKILL.md format."),
-        rows(data.agent_skills, (s) => h("li", {}, h("div", {}, h("h3", {}, s.name.replaceAll("-", " ")), h("p", { class: "hint" }, s.description), h("details", {}, h("summary", {}, "Read it"), h("pre", {}, s.body))),
+        rows(data.agent_skills, (s) => h("li", {}, h("div", {}, h("h3", {}, s.name.replaceAll("-", " ")), h("p", { class: "hint" }, s.description), s.usage && h("p", { class: "hint" }, `Used ${s.usage.uses} ${s.usage.uses === 1 ? "time" : "times"}, last on ${when(s.usage.last_used * 1000)}`), h("details", {}, h("summary", {}, "Read it"), h("pre", {}, s.body))),
           s.origin === "learned" ? remove("Delete", `/api/agent-skills/${s.name}`) : null), "No skills found."),
         h("details", {}, h("summary", {}, "Write a new skill"), form("Save skill", (v) => act(api("/api/agent-skills", { body: v }), "Skill saved."),
           field("Name", "name", { required: true, placeholder: "weekly-report" }), field("When to use it", "description", { required: true, placeholder: "Write my weekly report. Use when I ask for a status update." }),
@@ -545,13 +578,24 @@ const views = {
   } },
 
   activity: { name: "Activity", async draw() {
-    const [o, t, l] = await Promise.all([api("/api/overview"), api("/api/model_telemetry"), api("/api/learning")]);
+    const [o, t, l, a, c] = await Promise.all([api("/api/overview"), api("/api/model_telemetry"), api("/api/learning"), api("/api/activity"), api("/api/conversations")]);
+    const runs = h("div", {}, runList(a.runs)), chats = h("div", {}, chatList(c.conversations)), log = h("pre", { class: "applog" });
+    const loadLog = async () => { log.textContent = (await api("/api/logs")).lines?.join("\n") || "Nothing logged yet."; log.scrollTop = log.scrollHeight; };
+    const search = h("input", { type: "search", placeholder: "Search what was said", "aria-label": "Search past conversations", oninput: async () => {
+      const q = search.value, found = await api(`/api/conversations?q=${encodeURIComponent(q)}`);
+      if (q === search.value) chats.replaceChildren(chatList(found.conversations, "No conversation mentions that."));
+    } });
     const local = t.local_panel || {}, cloud = t.api_panel || {};
-    return page("Activity", "What ROSE has been doing and how the computer is holding up.",
+    return page("Activity", "What ROSE has been doing and how the computer is holding up. It all stays on this computer.",
+      block("Requests", h("div", { class: "row" },
+          h("label", { class: "switch" }, h("input", { type: "checkbox", onchange: async (e) => runs.replaceChildren(runList((await api(`/api/activity?problems=${e.target.checked}`)).runs, "No problems found.")) }), "Only show problems"),
+          remove("Clear requests", "/api/activity")), runs),
+      block("Past conversations", search, chats),
       block("This computer", h("table", {}, h("tbody", {}, [["Processor", o.cpu], ["Memory", o.ram], ["Disk", o.disk]].map(([n, v]) => h("tr", {}, h("td", {}, n), h("td", {}, v === undefined ? "Unknown" : `${Math.round(v)}%`)))))),
       block("Language model", h("table", {}, h("thead", {}, h("tr", {}, ["Where", "Requests", "Words in (tokens)", "Words out (tokens)"].map((x) => h("th", {}, x)))),
         h("tbody", {}, [["On this computer", local], ["Cloud", cloud]].map(([n, p]) => h("tr", {}, h("td", {}, n), [p.requests, p.input, p.output].map((x) => h("td", {}, (x || 0).toLocaleString()))))))),
-      block("Tools", l.tools?.length ? h("table", {}, h("thead", {}, h("tr", {}, ["Tool", "Used", "Failed"].map((x) => h("th", {}, x)))), h("tbody", {}, l.tools.map((x) => h("tr", {}, h("td", {}, x.tool.replaceAll("_", " ")), h("td", {}, x.calls), h("td", { class: x.failures ? "bad" : "" }, x.failures))))) : empty("No tools used yet.")));
+      block("Tools", l.tools?.length ? h("table", {}, h("thead", {}, h("tr", {}, ["Tool", "Used", "Failed", "Average time"].map((x) => h("th", {}, x)))), h("tbody", {}, l.tools.map((x) => h("tr", {}, h("td", {}, x.tool.replaceAll("_", " ")), h("td", {}, x.calls), h("td", { class: x.failures ? "bad" : "" }, x.failures), h("td", {}, took(x.average_ms / 1000)))))) : empty("No tools used yet.")),
+      block("App log", h("details", { ontoggle: (e) => { if (e.target.open) void loadLog(); } }, h("summary", {}, "Show the last 200 lines"), log)));
   } },
 
   settings: { name: "Settings", async draw() {

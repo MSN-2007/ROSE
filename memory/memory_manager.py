@@ -1,4 +1,6 @@
 import json
+import os
+import time
 from datetime import datetime
 from threading import RLock
 from pathlib import Path
@@ -41,9 +43,12 @@ def load_memory() -> dict:
                     if key not in data:
                         data[key] = {}
                 return data
-            return _empty_memory()
-        except Exception as e:
-            print(f"[Memory] ⚠️ Load error: {e}")
+            raise ValueError("expected an object")
+        except ValueError as e:
+            # Keep the unreadable file: the next save would otherwise replace everything ROSE knew.
+            aside = MEMORY_PATH.with_name(f"{MEMORY_PATH.name}.damaged-{int(time.time())}")
+            os.replace(MEMORY_PATH, aside)
+            print(f"[Memory] ⚠️ Memory could not be read ({e}). The file was kept as {aside.name}.")
             return _empty_memory()
 
 def _all_entries(memory: dict) -> list[tuple]:
@@ -204,13 +209,14 @@ def remember(key: str, value: str, category: str = "notes") -> str:
 
 
 def forget(key: str, category: str = "notes") -> str:
-    memory = load_memory()
-    cat    = memory.get(category, {})
-    if key in cat:
-        del cat[key]
-        memory[category] = cat
-        save_memory(memory)
-        return f"Forgotten: {category}/{key}"
+    with _lock:
+        memory = load_memory()
+        cat    = memory.get(category, {})
+        if key in cat:
+            del cat[key]
+            memory[category] = cat
+            save_memory(memory)
+            return f"Forgotten: {category}/{key}"
     return f"Not found: {category}/{key}"
 
 
@@ -227,22 +233,21 @@ def save_session_summary(summary: str, language: str = "") -> None:
     summary = (summary or "").strip()
     if not summary:
         return
-    memory   = load_memory()
-    sessions = memory.get("sessions", [])
-    if not isinstance(sessions, list):
-        sessions = []
     entry: dict = {
         "date":    datetime.now().strftime("%Y-%m-%d"),
         "summary": summary[:280],
     }
     if language:
         entry["language"] = language
-    sessions.append(entry)
-    memory["sessions"] = sessions[-_SESSION_MAX:]
     with _lock:
+        memory   = load_memory()
+        sessions = memory.get("sessions", [])
+        if not isinstance(sessions, list):
+            sessions = []
+        memory["sessions"] = [*sessions, entry][-_SESSION_MAX:]
         MEMORY_PATH.parent.mkdir(parents=True, exist_ok=True)
         write_json_atomic(MEMORY_PATH, memory, private=True)
-    print(f"[Memory] 📝 Session saved ({entry['date']}): {summary[:60]}…")
+    print(f"[Memory] 📝 Session saved ({entry['date']})")
 
 
 def pop_last_session() -> dict | None:

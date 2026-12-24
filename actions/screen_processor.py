@@ -327,7 +327,7 @@ class _VisionSession:
                     },
                     turn_complete=True,
                 )
-                print(f"[Vision] 📤 Sent {len(image_bytes):,} bytes — '{user_text[:60]}'")
+                print(f"[Vision] 📤 Sent {len(image_bytes):,} bytes")
             except Exception as e:
                 print(f"[Vision] ⚠️  Send error: {e}")
                 raise  # propagate to TaskGroup → triggers session reconnect
@@ -418,7 +418,7 @@ def screen_process(
         print("[Vision] ⚠️  No question provided — aborting")
         return False
 
-    print(f"[Vision] ▶ angle={angle!r}  question='{user_text[:80]}'")
+    print(f"[Vision] ▶ angle={angle!r}")
 
     try:
         _ensure_session(player=player)

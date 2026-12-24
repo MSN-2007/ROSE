@@ -167,3 +167,35 @@ def test_model_key_is_never_sent_back(local):
     got = local.get("/api/settings")
     assert got.json()["llm_key_set"]
     assert "sk-hidden" not in got.text
+
+
+def test_conversations_activity_and_logs(server, local):
+    import asyncio
+    seen = []
+
+    async def switch(events):
+        seen.append(events)
+        return True
+    server.set_reset_callback(switch)
+    asyncio.run(server.broadcast({"type": "log", "speaker": "user", "text": "Hello"}))
+    first = local.get("/api/conversations").json()["conversations"][0]
+    assert first["title"] == "Hello" and first["current"]
+    assert local.post("/api/conversation/reset").json()["ok"] and seen == [None, []]
+    assert local.post(f"/api/conversations/{first['id']}/open").json()["ok"] and seen[-1][0]["text"] == "Hello"
+    assert local.delete(f"/api/conversations/{first['id']}").json()["ok"] and local.get("/api/conversations").json()["conversations"] == []
+    assert local.post("/api/conversations/999/open").json() == {"ok": False}
+    assert local.get("/api/activity?problems=true").json() == {"runs": []} and "lines" in local.get("/api/logs").json()
+
+
+def test_a_busy_engine_keeps_the_conversation(server, local):
+    async def busy(events):
+        return False
+    server.set_reset_callback(busy)
+    server.conversations.add({"type": "log", "speaker": "user", "text": "Hello"})
+    assert local.post("/api/conversation/reset").status_code == 409 and server.conversations.items()
+
+
+def test_stop_reaches_the_engine(server, local):
+    pressed = []
+    server.set_interrupt_callback(lambda: pressed.append(1))
+    assert local.post("/api/interrupt").json()["ok"] and pressed

@@ -33,10 +33,17 @@ def parse_skill(text: str) -> tuple[dict[str, str], str]:
     if not m:
         return {}, text.strip()
     meta: dict[str, str] = {}
+    current = ""
     for line in m.group(1).splitlines():
+        if line.startswith((" ", "\t")):   # a folded value: skills written for other agents often wrap descriptions
+            if current:
+                meta[current] = f"{meta[current]} {line.strip()}".strip()
+            continue
         key, sep, value = line.partition(":")
-        if sep and not line.startswith((" ", "\t")):
-            meta[key.strip().lower()] = value.strip().strip("\"'")
+        current = key.strip().lower() if sep else ""
+        if current:
+            value = value.strip()
+            meta[current] = "" if value in (">", "|", ">-", "|-", ">+", "|+") else value.strip("\"'")
     return meta, m.group(2).strip()
 
 
@@ -47,7 +54,7 @@ def list_agent_skills() -> list[dict[str, Any]]:
             name = md.parent.name
             if name in found or not _NAME.fullmatch(name):
                 continue
-            meta, body = parse_skill(md.read_text(encoding="utf-8"))
+            meta, body = parse_skill(md.read_text(encoding="utf-8-sig", errors="replace"))
             if meta.get("description"):
                 found[name] = {"name": name, "description": meta["description"], "origin": origin, "body": body}
     return sorted(found.values(), key=lambda s: s["name"])
@@ -90,6 +97,32 @@ def skills_prompt() -> str:
     listing = "\n".join(f"- {s['name']}: {s['description']}" for s in skills)
     return ("[SKILLS]\nEach skill holds step-by-step instructions. When a request matches one, call "
             f"use_skill with its name first, then follow what it says.\n{listing}\n")
+
+
+def _stems(text: str) -> set[str]:
+    return {re.sub(r"(ing|ed|es|s|e)$", "", w) for w in re.findall(r"[a-z]{4,}", text.lower())} - _COMMON
+
+
+_COMMON = {"this", "that", "with", "from", "what", "when", "user", "them", "into", "your", "want", "need", "someth",
+           "anyth", "have", "make", "mak", "help", "pleas", "about", "some", "will", "should", "could", "find", "good",
+           "their", "they", "before", "after", "someon", "ask", "whenever"}
+
+
+def match_skill(request: str) -> str | None:
+    """The skill that clearly fits a request, or None. Small models often forget to look, so it is pointed out."""
+    text, words = request.lower(), _stems(request)
+    best, best_score = None, 0
+    for skill in list_agent_skills():
+        phrases = [p for p in re.findall(r"'([^']{5,})'", skill["description"].lower()) if p in text]
+        score = 3 * len(phrases) + 2 * len(words & _stems(skill["name"].replace("-", " "))) + len(words & _stems(skill["description"]))
+        if score > best_score:
+            best, best_score = skill["name"], score
+    return best if best_score >= 3 else None
+
+
+def skill_tools(name: str) -> set[str]:
+    """Tool names a skill's instructions mention in backticks, so they can be offered to the model."""
+    return set(re.findall(r"`([a-z_]+)`", load_skill(name) or ""))
 
 
 def use_skill(parameters: dict, player=None) -> str:

@@ -14,6 +14,7 @@ from importlib import import_module
 from typing import Any, Callable
 
 from actions.security_broker import SecurityBroker, get_security_broker
+from actions.trace_logger import current_run
 
 # tool -> (module, function). Called as fn(parameters=..., player=ui[, speak=...]).
 _ACTIONS: dict[str, tuple[str, str]] = {
@@ -86,9 +87,10 @@ class ToolDispatcher:
             self._resolve_device(args)
         description = self._describe(name, args)
         approved = self._broker.classify_tier(name, args) >= 2
+        run_id = current_run.get()   # an approved step may run later, on another thread
         res = self._broker.request_execution(
             tool_name=name, description=description, parameters=args,
-            execute_fn=lambda: self._execute(name, args, approved), dry_run=dry_run)
+            execute_fn=lambda: self._execute(name, args, approved, run_id), dry_run=dry_run)
 
         status = res.get("status")
         self._local.action_id = res.get("action_id", "")
@@ -146,7 +148,7 @@ class ToolDispatcher:
             except Exception:
                 pass   # unresolved names are classified as Tier 2
 
-    def _execute(self, name: str, args: dict[str, Any], approved: bool) -> str:
+    def _execute(self, name: str, args: dict[str, Any], approved: bool, run_id: str | None = None) -> str:
         """Run the tool itself. Failures are raised so the broker logs them as failed."""
         started, status, result = time.time(), "success", ""
         try:
@@ -170,7 +172,7 @@ class ToolDispatcher:
             try:
                 from actions.trace_logger import get_trace_logger
                 get_trace_logger().log_tool_call(name, args, result, time.time() - started,
-                                                 self._broker.classify_tier(name, args), status)
+                                                 self._broker.classify_tier(name, args), status, run_id)
             except Exception as e:
                 print(f"[Trace] {e}")
 
@@ -215,7 +217,10 @@ class ToolDispatcher:
     def _t_knowledge_index(self, a: dict) -> str:
         from actions.local_rag import get_local_rag
         res = get_local_rag().index_path(str(a.get("path", "")))
-        return f"Indexed {res['files']} file(s)." if res["ok"] else f"Could not index that: {res['error']}"
+        if not res["ok"]:
+            return f"Could not index that: {res['error']}"
+        extra = [f"{res[k]} {k}" for k in ("unchanged", "removed") if res[k]]
+        return f"Indexed {res['files']} file(s)" + (f" ({', '.join(extra)})." if extra else ".")
 
     def _t_obsidian(self, a: dict) -> str:
         from actions.obsidian_tool import obsidian_action

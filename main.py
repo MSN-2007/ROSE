@@ -173,7 +173,7 @@ class RoseApp:
                    "rejected": f"Rejected: {shown['description']}", "expired": f"Expired: {shown['description']}"}[event]
         self.ui.write_log(f"SYS: {outcome[:400]}")
         self._post(self._broadcast({"type": "log", "speaker": "rose", "text": outcome, "source": "approval"}))
-        if self._local_orch and self._local_orch.settle(entry["id"]) and event in ("executed", "failed"):
+        if self._local_orch and self._local_orch.settle(entry["id"], event) and event in ("executed", "failed"):
             self._post(self.submit(f"[APPROVAL RESULT] {outcome[:5000]}\nCarry on with the coding task from here. "
                                    "If it is finished, say what you changed and what you ran.", "system"))
         elif self._local_orch:
@@ -735,6 +735,8 @@ class RoseApp:
         orch = LocalOrchestrator(load_api_keys(), self._dispatcher, self.ui,
                                  on_event=self._broadcast, on_turn=self._log_turn)
         orch.on_voice = self._voice_command
+        if self._dashboard:
+            orch.restore(self._dashboard.conversations.items())
         self._local_orch = orch
         await self._broadcast({"type": "status", "state": "active", "mode": "local"})
         if self._dashboard:
@@ -883,7 +885,8 @@ class RoseApp:
             from dashboard.server import DashboardServer
             self._dashboard = DashboardServer(self._dispatcher)
             self._dashboard.set_connect_callback(self._on_phone_connected)
-            self._dashboard.set_reset_callback(self._reset_conversation)
+            self._dashboard.set_reset_callback(self._switch_conversation)
+            self._dashboard.set_interrupt_callback(self.interrupt)
             self._spawn(self._safely("Dashboard", self._dashboard.serve()))
             self._spawn(self._process_dashboard_commands())
         except Exception as e:
@@ -904,15 +907,29 @@ class RoseApp:
         else:
             await self._run_local()
 
-    def _reset_conversation(self) -> None:
-        if self._local_orch:
-            self._local_orch.reset()
+    async def _switch_conversation(self, events: list[dict[str, Any]] | None) -> bool:
+        """Called with None before the conversation changes, then with its messages. False: still busy."""
+        if not self._local_orch:
+            return True
+        if events is not None:
+            self._local_orch.restore(events)
+            return True
+        self._local_orch.interrupt()
+        for _ in range(50):   # a finishing answer must land in the old conversation
+            if not self._local_orch.is_busy:
+                return True
+            await asyncio.sleep(0.1)
+        return False
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="ROSE, a local-first assistant")
     parser.add_argument("--headless", action="store_true", help="run without the desktop window; use the web dashboard")
     headless = parser.parse_args().headless
+    from actions.trace_logger import get_trace_logger
+    from core.logs import setup_logging
+    setup_logging()
+    get_trace_logger().close_open_runs()
     if headless:
         from core.headless_ui import HeadlessUI
         ui: Any = HeadlessUI()

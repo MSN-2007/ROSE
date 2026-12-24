@@ -68,7 +68,8 @@ def test_spoken_approval_only_matches_clear_answers(broker):
 
 def test_secrets_are_not_logged(broker, isolated):
     broker.request_execution("web_search", "d", {"token": "s3cr3t-value"}, lambda: "ok")
-    assert "s3cr3t-value" not in (isolated / "audit.json").read_text()
+    assert broker.get_audit_log()[-1]["parameters"] == {"token": "•••"}
+    assert not any(b"s3cr3t-value" in f.read_bytes() for f in isolated.glob("rose.db*"))
 
 
 def test_legacy_router_is_gated_too(broker, monkeypatch):

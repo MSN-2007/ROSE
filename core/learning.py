@@ -6,7 +6,8 @@ Three mechanisms, all stored locally:
      extracted from the user's own words only, then added to every prompt.
   2. Skills: after a multi-step task succeeds, ROSE drafts a SKILL.md and asks
      for approval through the security broker before saving it.
-  3. Tool experience: failure counts per tool, so repeated failures are visible.
+  3. Tool experience: tools that keep failing are named in the prompt, so the
+     model tries another way. They drop off the list once they work again.
 
 Nothing here fine-tunes the model. Web pages, files and tool output are never
 used as a source of lessons, so they cannot plant instructions.
@@ -144,14 +145,19 @@ def propose_skill(request: str, steps: list[dict[str, Any]]) -> str | None:
 # ── Tool experience ──────────────────────────────────────────────────────────
 
 def tool_experience() -> list[dict[str, Any]]:
-    """Success rate per tool from the local trace log."""
+    """Calls, failures and average time per tool, from recent steps."""
     from actions.trace_logger import get_trace_logger
-    stats: dict[str, dict[str, Any]] = {}
-    for t in get_trace_logger().get_recent_traces(500):
-        s = stats.setdefault(t["tool_name"], {"tool": t["tool_name"], "calls": 0, "failures": 0})
-        s["calls"] += 1
-        s["failures"] += t.get("status") == "error"
-    return sorted(stats.values(), key=lambda s: -s["calls"])
+    return get_trace_logger().tool_stats()
+
+
+def reliability_prompt() -> str:
+    """Name tools that have mostly been failing lately. Error text is left out: it can come from web pages."""
+    if not learning_enabled():
+        return ""
+    from actions.trace_logger import get_trace_logger
+    failing = [s["tool"] for s in get_trace_logger().tool_stats(100) if s["failures"] >= 3 and s["failures"] / s["calls"] >= 0.6]
+    return (f"[TOOLS THAT HAVE BEEN FAILING]\n{', '.join(sorted(failing))}. Prefer another way, or say what is not working.\n"
+            if failing else "")
 
 
 def learn_lesson(parameters: dict, player=None) -> str:

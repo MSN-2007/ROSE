@@ -96,7 +96,7 @@ def test_workspace_must_be_a_project_folder(folder):
 def test_task_carries_on_after_the_last_approval(dispatcher):
     from core.local_orchestrator import LocalOrchestrator
     o = LocalOrchestrator({"tts_engine": "off"}, dispatcher)
-    o._waiting = {"a", "b"}
+    o._waiting = {"a": ("", True), "b": ("", True)}
     assert not o.settle("other")
     assert not o.settle("a")
     assert o.settle("b")

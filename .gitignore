@@ -13,7 +13,10 @@ config/certs/
 
 # Local Runtime Memory & Storage
 memory/*.json
-memory/*.db
+memory/*.db*
+memory/*.imported
+memory/*.damaged-*
+logs/
 !memory/.gitkeep
 obsidian_vault/
 uploads/

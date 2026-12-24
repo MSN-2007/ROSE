@@ -20,6 +20,7 @@ import core.learning
 import core.llm_client
 import core.model_telemetry
 import memory.config_manager
+import memory.db
 import memory.memory_manager
 import skills.catalog.hardware_controller
 import skills.catalog.model_selector
@@ -35,9 +36,8 @@ def isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         (memory.config_manager, "CONFIG_DIR", tmp_path),
         (core.llm_client, "CONFIG_PATH", config),
         (memory.memory_manager, "MEMORY_PATH", tmp_path / "long_term.json"),
-        (actions.security_broker, "LOG_FILE", tmp_path / "audit.json"),
+        (memory.db, "DB_PATH", tmp_path / "rose.db"),
         (actions.task_scheduler, "TASKS_FILE", tmp_path / "tasks.json"),
-        (actions.trace_logger, "TRACES_FILE", tmp_path / "traces.json"),
         (actions.purchase_assistant, "CART_FILE", tmp_path / "cart.json"),
         (actions.dev_agent, "PROJECTS_DIR", tmp_path / "projects"),
         (core.learning, "LESSONS_FILE", tmp_path / "lessons.json"),
@@ -49,7 +49,6 @@ def isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     ):
         assert hasattr(module, name), f"{module.__name__}.{name} moved; tests would touch real data"
         monkeypatch.setattr(module, name, value)
-    monkeypatch.setattr(actions.local_rag, "_local_rag", actions.local_rag.LocalVectorRAG(tmp_path / "rag.json"))
     monkeypatch.setattr(core.model_telemetry, "_manager", core.model_telemetry.ModelTelemetryManager(tmp_path / "t.db"))
     return tmp_path
 

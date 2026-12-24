@@ -158,3 +158,5 @@ main{position:relative;isolation:isolate}
   h1{font-size:1.65rem}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 ::placeholder{color:var(--quiet);opacity:1}
+.run{width:100%}.run>summary{overflow-wrap:anywhere}.run ol{margin:.4rem 0;padding-left:1.4rem;display:grid;gap:.35rem}.run ol li{display:list-item;border:0;padding:0}.applog{max-height:26rem;overflow:auto;font-size:.8rem;white-space:pre-wrap;overflow-wrap:anywhere}
+.switch{display:flex;align-items:center;gap:.6rem}

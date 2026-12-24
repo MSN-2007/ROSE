@@ -14,16 +14,13 @@ import time
 import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-from pathlib import Path
 import re
 from typing import Any, Callable
 
-from memory.config_manager import write_json_atomic
+from memory.db import get_db
 
 logger = logging.getLogger(__name__)
 
-BASE_DIR = Path(__file__).resolve().parent.parent
-LOG_FILE = BASE_DIR / "memory" / "security_audit.json"
 _lock = threading.RLock()
 
 PENDING_TTL_SEC = 900   # an approval nobody answers expires instead of lingering
@@ -176,7 +173,6 @@ class SecurityBroker:
                           "input_boolean", "humidifier"}
 
     def __init__(self) -> None:
-        LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
         self._pending_approvals: dict[str, ActionLogEntry] = {}
         self._executors: dict[str, Callable[[], Any]] = {}
         self._listeners: list[Callable[[str, dict[str, Any], Any], None]] = []
@@ -225,24 +221,16 @@ class SecurityBroker:
                 self._append_log(entry)
                 self._emit("expired", entry)
 
-    def _load_log(self) -> list[dict[str, Any]]:
-        with _lock:
-            if not LOG_FILE.exists():
-                return []
-            try:
-                return json.loads(LOG_FILE.read_text(encoding="utf-8"))
-            except Exception:
-                return []
-
     def _append_log(self, entry: ActionLogEntry) -> None:
-        with _lock:
-            entries = self._load_log()
-            entries.append({**redact(entry.to_dict()), "logged_at": datetime.now(timezone.utc).isoformat()})
-            write_json_atomic(LOG_FILE, entries[-500:], private=True)
+        record = {**redact(entry.to_dict()), "logged_at": datetime.now(timezone.utc).isoformat()}
+        with get_db().write() as db:
+            db.execute("INSERT INTO audit(action_id, entry) VALUES (?,?)",
+                       (entry.id, json.dumps(record, ensure_ascii=False, default=str)))
 
     def get_audit_log(self, limit: int = 50) -> list[dict[str, Any]]:
-        entries = self._load_log()
-        return entries[-limit:]
+        """The newest entries, oldest first."""
+        rows = get_db().all("SELECT entry FROM audit ORDER BY id DESC LIMIT ?", (limit,))
+        return [json.loads(r["entry"]) for r in reversed(rows)]
 
     def get_pending_approvals(self) -> list[dict[str, Any]]:
         self._expire_stale()

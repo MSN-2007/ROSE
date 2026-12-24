@@ -277,7 +277,7 @@ def _handle_play(parameters: dict, player) -> str:
     if player:
         player.write_log(f"[YouTube] Searching: {query}")
 
-    print(f"[YouTube] 🔍 Scraping first non-Shorts video for: {query}")
+    print("[YouTube] 🔍 Looking for the first non-Shorts video")
 
     video_url = _scrape_first_video_url(query)
 

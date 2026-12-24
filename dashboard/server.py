@@ -15,13 +15,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 import secrets
 import socket
 import string
 import time
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Awaitable, Callable
 
 import uvicorn
 from fastapi import Depends, FastAPI, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
@@ -29,6 +30,9 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
 from dashboard.network import ensure_certificate, ensure_network_access, local_ip
 from memory.config_manager import load_api_keys, update_config
+from memory.conversations import Conversations
+
+logger = logging.getLogger(__name__)
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = Path(__file__).parent / "static"
@@ -72,11 +76,12 @@ class DashboardServer:
         self._pending_keys: dict[str, float] = {}
         self._failures: dict[str, list[float]] = {}
         self._clients: dict[WebSocket, str] = {}
-        self._history: list[dict[str, Any]] = []
+        self.conversations = Conversations()
         self._command_queue: asyncio.Queue[str] = asyncio.Queue()
         self._phone_audio_queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=200)
         self._connect_callback: Callable[[], None] | None = None
-        self._reset_callback: Callable[[], None] | None = None
+        self._reset_callback: Callable[[list | None], Awaitable[bool]] | None = None
+        self._interrupt_callback: Callable[[], None] | None = None
         self._remote: uvicorn.Server | None = None
         self._remote_task: asyncio.Task | None = None
         self._jobs: set[asyncio.Task] = set()
@@ -100,12 +105,30 @@ class DashboardServer:
     def set_connect_callback(self, fn: Callable[[], None]) -> None:
         self._connect_callback = fn
 
-    def set_reset_callback(self, fn: Callable[[], None]) -> None:
+    def set_reset_callback(self, fn: Callable[[list | None], Awaitable[bool]]) -> None:
         self._reset_callback = fn
+
+    def set_interrupt_callback(self, fn: Callable[[], None]) -> None:
+        self._interrupt_callback = fn
+
+    async def _switch(self, change: Callable[[], bool]) -> bool:
+        """Move to another conversation: finish the current answer, switch, then tell the engine and the pages."""
+        if self._reset_callback and not await self._reset_callback(None):
+            raise HTTPException(409, "ROSE is still busy with a step. Try again in a moment.")
+        if not await asyncio.to_thread(change):
+            return False
+        items = self.conversations.items()
+        if self._reset_callback:
+            await self._reset_callback(items)
+        await self.broadcast({"type": "history", "items": items})
+        return True
 
     async def broadcast(self, msg: dict[str, Any]) -> None:
         if msg.get("type") in ("log", "learned"):
-            self._history = [*self._history, msg][-200:]
+            try:
+                await asyncio.to_thread(self.conversations.add, msg)
+            except Exception:   # a full disk must not stop the reply from showing
+                logger.exception("The message could not be saved")
         for ws in list(self._clients):
             try:
                 await ws.send_json(msg)
@@ -161,8 +184,8 @@ class DashboardServer:
 
         @app.exception_handler(Exception)
         async def _error(_: Request, exc: Exception) -> JSONResponse:
-            print(f"[Dashboard] {type(exc).__name__}: {exc}")
-            return JSONResponse({"ok": False, "error": "Something went wrong. Check the ROSE console."}, status_code=500)
+            logger.error("Request failed", exc_info=exc)
+            return JSONResponse({"ok": False, "error": "Something went wrong. The app log on the Activity page has the details."}, status_code=500)
 
         def auth(req: Request) -> str:
             token = req.headers.get("authorization", "").removeprefix("Bearer ").strip()
@@ -270,11 +293,43 @@ class DashboardServer:
 
         @app.post("/api/conversation/reset", dependencies=api)
         async def reset() -> dict:
-            self._history.clear()
-            if self._reset_callback:
-                self._reset_callback()
-            await self.broadcast({"type": "reset"})
+            return {"ok": await self._switch(lambda: self.conversations.start_new() or True)}
+
+        @app.post("/api/interrupt", dependencies=api)
+        async def interrupt() -> dict:
+            if self._interrupt_callback:
+                self._interrupt_callback()
             return {"ok": True}
+
+        @app.get("/api/conversations", dependencies=api)
+        async def conversations(q: str = "") -> dict:
+            return {"conversations": await asyncio.to_thread(self.conversations.search, q)}
+
+        @app.post("/api/conversations/{conversation_id}/open", dependencies=api)
+        async def conversation_open(conversation_id: int) -> dict:
+            return {"ok": await self._switch(lambda: self.conversations.open(conversation_id))}
+
+        @app.delete("/api/conversations/{conversation_id}", dependencies=api)
+        async def conversation_delete(conversation_id: int) -> dict:
+            if conversation_id == self.conversations.current:
+                return {"ok": await self._switch(lambda: self.conversations.delete(conversation_id))}
+            return {"ok": await asyncio.to_thread(self.conversations.delete, conversation_id)}
+
+        @app.get("/api/activity", dependencies=api)
+        async def activity(problems: bool = False) -> dict:
+            from actions.trace_logger import get_trace_logger
+            return {"runs": await asyncio.to_thread(get_trace_logger().get_runs, 40, problems)}
+
+        @app.delete("/api/activity", dependencies=api)
+        async def activity_clear() -> dict:
+            from actions.trace_logger import get_trace_logger
+            await asyncio.to_thread(get_trace_logger().clear)
+            return {"ok": True}
+
+        @app.get("/api/logs", dependencies=api)
+        async def app_log(problems: bool = False) -> dict:
+            from core.logs import recent_lines
+            return {"lines": await asyncio.to_thread(recent_lines, 200, problems)}
 
         @app.get("/api/overview", dependencies=api)
         async def overview() -> dict:
@@ -406,8 +461,11 @@ class DashboardServer:
         @app.get("/api/skills", dependencies=api)
         async def skills() -> dict:
             from core.agent_skills import list_agent_skills
+            from actions.trace_logger import get_trace_logger
             from skills.manager import list_skills
-            return {"skills": await asyncio.to_thread(list_skills), "agent_skills": list_agent_skills()}
+            used = await asyncio.to_thread(get_trace_logger().skill_stats)
+            return {"skills": await asyncio.to_thread(list_skills),
+                    "agent_skills": [{**s, "usage": used.get(s["name"])} for s in list_agent_skills()]}
 
         @app.post("/api/skills/toggle", dependencies=api)
         async def skill_toggle(data: dict = Depends(body)) -> dict:
@@ -645,7 +703,7 @@ class DashboardServer:
             if not token:
                 return
             try:
-                await ws.send_json({"type": "history", "items": self._history})
+                await ws.send_json({"type": "history", "items": self.conversations.items()})
                 self._clients[ws] = token
                 while True:
                     data = await ws.receive_json()

@@ -488,7 +488,7 @@ def computer_control(
             value   = profile.get(field, "")
             if not value:
                 value = _random_data(field)
-                print(f"[ComputerControl] ⚠️ No '{field}' in memory, using random: {value}")
+                print(f"[ComputerControl] ⚠️ No '{field}' in memory, using a random value")
             return value
 
         return f"Unknown action: '{action}'"
