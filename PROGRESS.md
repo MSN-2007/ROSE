@@ -523,3 +523,17 @@
 - Qwen3.5 is the new default. Only the 4B was tried.
 **Open questions / blockers:** The rest needs a graphics card.
 **Next recommended task:** Run `python -m evals.run` on a graphics card, then fix what fails.
+
+---
+
+## Session 20 — 2026-12-24 — 404Vardan (cloud session)
+
+**Worked on:** Trying every tool, repairing the ones that failed, and jobs that wait for idle time.
+**Status change:** Queue heavy jobs for idle time: `[ ] -> [x]`. File tool: added as `[x]`; most of it had never worked.
+**Files touched:** see the matching entry in `LOGS.md`
+**Tests:** 431 passed, 4 skipped on Linux
+**Decisions/assumptions made:**
+- An idle job runs once, without speaking, and is marked done as it starts.
+- Where a computer can't report the last key or mouse use, ROSE goes by its own ten quiet minutes.
+**Open questions / blockers:** Every item left in FEATURES.md is a proposal that needs the user's yes.
+**Next recommended task:** Run the tests on Windows and macOS by opening a pull request.

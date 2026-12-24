@@ -865,11 +865,16 @@ class RoseApp:
                                                   recent_turns=self._session_log[-8:] or None)
             await self._safely("Proactive", self.submit(prompt, "system"))
 
+    def _free_for_heavy_work(self) -> bool:
+        from actions.idle import IDLE_MINUTES, computer_is_idle
+        return self._quiet_for(IDLE_MINUTES * 60) and computer_is_idle()
+
     def _on_task_due(self, prompt: str, task: Any) -> None:
         """Scheduler callback (scheduler thread)."""
         self.ui.write_log(f"SYS: Scheduled task: {prompt[:120]}")
+        aloud = task.schedule_type != "idle"   # nobody is there to hear it
         self._post(self._safely("Scheduler", self.submit(
-            f"[SCHEDULED TASK] The user asked for this to run now. Do it and report briefly: {prompt}", "schedule")))
+            f"[SCHEDULED TASK] The user asked for this to run now. Do it and report briefly: {prompt}", "schedule", speak=aloud)))
 
     # ── Dashboard and phone ────────────────────────────────────────────────────
 
@@ -936,6 +941,7 @@ class RoseApp:
 
         from actions.task_scheduler import get_scheduler
         get_scheduler().set_callback(self._on_task_due)
+        get_scheduler().set_idle_check(self._free_for_heavy_work)
         get_scheduler().start()
         for job in (self._run_system_monitor, self._run_background_monitor, self._run_proactive_mode,
                     self._run_session_saver):

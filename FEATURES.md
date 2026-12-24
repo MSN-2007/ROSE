@@ -47,7 +47,8 @@ Agents: only build items under "Core roadmap." Items under "Proposed additions" 
 
 ## Phase 4 — Cluster, Agents & Data Connectors
 - [~] `exo` cluster: ROSE finds it, loads a model across the computers and uses it (tested against a stand-in; not yet tried on the 4x M5) (ref: core/cluster.py)
-- [ ] Queue heavy jobs for idle time (an unused draft was removed)
+- [x] Queue heavy jobs for idle time (tried on Linux with a shortened wait; reading the last key or mouse use is not yet tried by hand on Windows or macOS) (ref: actions/idle.py, actions/task_scheduler.py)
+- [x] File tool: PDF, Word, spreadsheets, XML, recordings, video, archives, with tests on real files (ref: actions/file_processor.py)
 - [x] Task scheduler — cron/interval/once scheduled background execution (ref: OpenJarvis scheduler)
 - [x] Personal data source connectors — Gmail, GCalendar, Slack, Notion, RSS, Obsidian, Home Assistant (GDrive not built) (ref: OpenJarvis connectors)
 - [x] Deep research agent — multi-hop query decomposition, source citation & verification (ref: OpenJarvis deep_research)

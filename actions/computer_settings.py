@@ -22,6 +22,12 @@ try:
 except Exception:  # also raised when there is no display
     _PYAUTOGUI = False
 
+    class _NoKeyboard:
+        def __getattr__(self, name: str):
+            raise RuntimeError("I can't press keys here: there is no screen, or pyautogui is missing (run: python setup.py)")
+
+    pyautogui = _NoKeyboard()
+
 try:
     import pyperclip
     _PYPERCLIP = True
@@ -62,6 +68,13 @@ def _get_macos_wifi_interface() -> str:
         pass
     return "en0" 
 
+def _must(cmd, **options) -> None:
+    """Run a system command. Raises RuntimeError with its own message when it fails."""
+    done = subprocess.run(cmd, **{**options, "capture_output": True, "text": True, "errors": "replace", "timeout": 10})
+    if done.returncode:
+        raise RuntimeError(((done.stderr or "").strip() or (done.stdout or "").strip() or "the system refused").splitlines()[0][:200])
+
+
 def volume_up(step: int = 10):
     if _OS == "Windows":
         try:
@@ -73,11 +86,11 @@ def volume_up(step: int = 10):
         except Exception:
             for _ in range(5): pyautogui.press("volumeup")
     elif _OS == "Darwin":
-        subprocess.run(["osascript", "-e",
+        _must(["osascript", "-e",
             "set volume output volume (output volume of (get volume settings) + 10)"],
             capture_output=True)
     else:
-        subprocess.run(["pactl", "set-sink-volume", "@DEFAULT_SINK@", "+10%"],
+        _must(["pactl", "set-sink-volume", "@DEFAULT_SINK@", "+10%"],
             capture_output=True)
 
 def volume_down(step: int = 10):
@@ -91,29 +104,37 @@ def volume_down(step: int = 10):
         except Exception:
             for _ in range(5): pyautogui.press("volumedown")
     elif _OS == "Darwin":
-        subprocess.run(["osascript", "-e",
+        _must(["osascript", "-e",
             "set volume output volume (output volume of (get volume settings) - 10)"],
             capture_output=True)
     else:
-        subprocess.run(["pactl", "set-sink-volume", "@DEFAULT_SINK@", "-10%"],
+        _must(["pactl", "set-sink-volume", "@DEFAULT_SINK@", "-10%"],
             capture_output=True)
 
-def volume_mute():
+def volume_mute(on: bool | None = True):
+    """Mute, unmute, or with None switch between the two."""
     if _OS == "Windows":
         try:
             from pycaw.pycaw import AudioUtilities
             vol = AudioUtilities.GetSpeakers().EndpointVolume
-            muted = vol.GetMute()
-            vol.SetMute(0 if muted else 1, None)
+            vol.SetMute(int(not vol.GetMute() if on is None else on), None)
             return
         except Exception:
             pyautogui.press("volumemute")
     elif _OS == "Darwin":
-        subprocess.run(["osascript", "-e", "set volume with output muted"],
-            capture_output=True)
+        wanted = "not (output muted of (get volume settings))" if on is None else str(on).lower()
+        _must(["osascript", "-e", f"set volume output muted {wanted}"])
     else:
-        subprocess.run(["pactl", "set-sink-mute", "@DEFAULT_SINK@", "toggle"],
-            capture_output=True)
+        _must(["pactl", "set-sink-mute", "@DEFAULT_SINK@", "toggle" if on is None else str(int(on))])
+
+
+def volume_unmute():
+    volume_mute(False)
+
+
+def volume_toggle_mute():
+    volume_mute(None)
+
 
 def volume_set(value: int):
     value = max(0, min(100, int(value)))
@@ -145,7 +166,7 @@ def volume_set(value: int):
             raise
 
     elif _OS == "Darwin":
-        subprocess.run(
+        _must(
             ["osascript", "-e", f"set volume output volume {value}"],
             capture_output=True,
             check=False,
@@ -153,7 +174,7 @@ def volume_set(value: int):
         return
 
     else:
-        subprocess.run(
+        _must(
             [
                 "pactl",
                 "set-sink-volume",
@@ -202,15 +223,15 @@ def app_volume_set(app_name: str, value: int) -> str:
 
 def brightness_up():
     if _OS == "Darwin":
-        subprocess.run(["osascript", "-e",
+        _must(["osascript", "-e",
             'tell application "System Events" to key code 144'],
             capture_output=True)
     elif _OS == "Linux":
         if subprocess.run(["which", "brightnessctl"],
                 capture_output=True).returncode == 0:
-            subprocess.run(["brightnessctl", "set", "+10%"], capture_output=True)
+            _must(["brightnessctl", "set", "+10%"], capture_output=True)
         else:
-            subprocess.run(
+            _must(
                 'xrandr --output $(xrandr | grep " connected" | head -1 | cut -d " " -f1)'
                 ' --brightness $(python3 -c "import subprocess; '
                 'b=float(subprocess.check_output([\"xrandr\",\"--verbose\"]).decode()'
@@ -219,7 +240,7 @@ def brightness_up():
             )
     else:
         try:
-            subprocess.run(
+            _must(
                 ["powershell", "-Command",
                  "(Get-WmiObject -Namespace root/wmi -Class WmiMonitorBrightnessMethods)"
                  ".WmiSetBrightness(1, [math]::Min(100, "
@@ -228,18 +249,19 @@ def brightness_up():
             )
         except Exception as e:
             print(f"[Settings] Brightness up failed on Windows: {e}")
+            raise
 
 def brightness_down():
     if _OS == "Darwin":
-        subprocess.run(["osascript", "-e",
+        _must(["osascript", "-e",
             'tell application "System Events" to key code 145'],
             capture_output=True)
     elif _OS == "Linux":
         if subprocess.run(["which", "brightnessctl"],
                 capture_output=True).returncode == 0:
-            subprocess.run(["brightnessctl", "set", "10%-"], capture_output=True)
+            _must(["brightnessctl", "set", "10%-"], capture_output=True)
         else:
-            subprocess.run(
+            _must(
                 'xrandr --output $(xrandr | grep " connected" | head -1 | cut -d " " -f1)'
                 ' --brightness $(python3 -c "import subprocess; '
                 'b=float(subprocess.check_output([\"xrandr\",\"--verbose\"]).decode()'
@@ -248,7 +270,7 @@ def brightness_down():
             )
     else:
         try:
-            subprocess.run(
+            _must(
                 ["powershell", "-Command",
                  "(Get-WmiObject -Namespace root/wmi -Class WmiMonitorBrightnessMethods)"
                  ".WmiSetBrightness(1, [math]::Max(0, "
@@ -257,23 +279,24 @@ def brightness_down():
             )
         except Exception as e:
             print(f"[Settings] Brightness down failed on Windows: {e}")
+            raise
 
 def brightness_set(value: int):
     value = max(0, min(100, int(value)))
     if _OS == "Darwin":
-        pass
+        raise RuntimeError("macOS has no command for an exact level. I can turn it up or down instead.")
     elif _OS == "Linux":
         if subprocess.run(["which", "brightnessctl"], capture_output=True).returncode == 0:
-            subprocess.run(["brightnessctl", "set", f"{value}%"], capture_output=True)
+            _must(["brightnessctl", "set", f"{value}%"], capture_output=True)
         else:
             scale = max(0.1, min(1.0, value / 100.0))
-            subprocess.run(
+            _must(
                 f'xrandr --output $(xrandr | grep " connected" | head -1 | cut -d " " -f1) --brightness {scale}',
                 shell=True, capture_output=True
             )
     else:
         try:
-            subprocess.run(
+            _must(
                 ["powershell", "-Command",
                  f"(Get-WmiObject -Namespace root/wmi -Class WmiMonitorBrightnessMethods).WmiSetBrightness(1, {value})"],
                 capture_output=True, timeout=5, **_WIN_HIDE
@@ -281,6 +304,7 @@ def brightness_set(value: int):
             print(f"[Settings] Windows brightness set to {value}%")
         except Exception as e:
             print(f"[Settings] Brightness set failed on Windows: {e}")
+            raise
 
 def close_app():
     if _OS == "Darwin": pyautogui.hotkey("command", "q")
@@ -634,8 +658,8 @@ ACTION_MAP: dict[str, callable] = {
     "volume_up":           volume_up,
     "volume_down":         volume_down,
     "mute":                volume_mute,
-    "unmute":              volume_mute,
-    "toggle_mute":         volume_mute,
+    "unmute":              volume_unmute,
+    "toggle_mute":         volume_toggle_mute,
     "brightness_up":       brightness_up,
     "brightness_down":     brightness_down,
     "sleep_display":       sleep_display,
@@ -734,9 +758,6 @@ def computer_settings(
     player=None,
     session_memory=None,
 ) -> str:
-    if not _PYAUTOGUI:
-        return "pyautogui is not installed. Run: pip install pyautogui"
-
     params      = parameters or {}
     raw_action  = params.get("action", "").strip()
     description = params.get("description", "").strip()
@@ -780,8 +801,10 @@ def computer_settings(
         action = "brightness_up"
     elif action in ("brightnessdown", "decrease_brightness", "decreasebrightness", "brightness_decrease"):
         action = "brightness_down"
-    elif action in ("mute", "unmute", "toggle_mute", "mute_volume", "mute_sound"):
+    elif action in ("mute", "mute_volume", "mute_sound"):
         action = "mute"
+    elif action in ("unmute", "unmute_volume", "unmute_sound"):
+        action = "unmute"
 
     # Handle generic "volume" or "brightness" or "set" actions using context & description
     elif action in ("volume", "sound", "set"):
@@ -792,7 +815,7 @@ def computer_settings(
         elif any(w in description_lower for w in ("down", "decrease", "lower")):
             action = "volume_down"
         elif "mute" in description_lower:
-            action = "mute"
+            action = "unmute" if "unmute" in description_lower else "mute"
         elif "brightness" in description_lower:
             if "up" in description_lower or "increase" in description_lower:
                 action = "brightness_up"
@@ -811,14 +834,12 @@ def computer_settings(
         else:
             action = "brightness_set"
 
-    # Extract numeric percentage from value or description if needed for *_set actions
+    # Take the percentage from the value, or else from the description. 0 is a real answer.
     if action in ("volume_set", "brightness_set", "app_volume_set"):
-        if value is None or str(value).strip() == "" or not str(value).strip().replace(".", "").isdigit():
-            num_match = re.search(r"(\d{1,3})\s*(?:%|percent)?", description_lower)
-            if num_match:
-                value = int(num_match.group(1))
-            else:
-                value = value or 50
+        number = re.search(r"\d+(?:\.\d+)?", str(value if value is not None else "")) or re.search(r"\d{1,3}", description_lower)
+        if not number:
+            return "Which level, from 0 to 100?"
+        value = max(0, min(100, round(float(number.group()))))
 
     if not action:
         return "No action could be determined."
@@ -843,23 +864,23 @@ def computer_settings(
                     if app_candidate in description_lower:
                         target_app = app_candidate
                         break
-            return app_volume_set(target_app or "browser", int(value or 50))
+            return app_volume_set(target_app or "browser", value)
         except Exception as e:
             return f"Could not set app volume: {e}"
 
     if action == "volume_set":
         try:
-            volume_set(int(value or 50))
+            volume_set(value)
             return f"Volume set to {value}%."
         except Exception as e:
-            return f"Could not set volume: {e}"
+            raise RuntimeError(f"Could not set the volume: {e}") from e
 
     if action == "brightness_set":
         try:
-            brightness_set(int(value or 50))
+            brightness_set(value)
             return f"Brightness set to {value}%."
         except Exception as e:
-            return f"Could not set brightness: {e}"
+            raise RuntimeError(f"Could not set the brightness: {e}") from e
 
     if action in ("open_app", "launch_app", "open_application"):
         target_name = str(value or params.get("app_name", "") or params.get("name", "")).strip()
@@ -920,4 +941,4 @@ def computer_settings(
         return f"Done: {action}."
     except Exception as e:
         print(f"[Settings] Action failed ({action}): {e}")
-        return f"Action failed ({action}): {e}"
+        raise RuntimeError(f"{action.replace('_', ' ')} didn't work: {e}") from e

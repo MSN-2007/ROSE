@@ -50,15 +50,22 @@ def run() -> str:
             data = resp.read()
         dur = time.time() - t0
         if dur > 0:
-            dl_speed_mbps = (len(data) * 8 / (1024 * 1024)) / dur
+            dl_speed_mbps = (len(data) * 8 / 1_000_000) / dur
     except Exception:
         pass
 
     speed_str = f"{dl_speed_mbps:.1f} Mbps" if dl_speed_mbps > 0 else "N/A"
 
+    if dl_speed_mbps > 0:
+        status = "🟢 The internet connection works"
+    elif any("ms" in p for p in pings):
+        status = "🟡 Connected, but the download test didn't finish"
+    else:
+        status = "🔴 No internet connection, or this network blocks the test"
+
     return (
-        f"⚡ **Network Speed & Latency Test**\n"
+        "⚡ **Network Speed & Latency Test**\n"
         + "\n".join(pings) + "\n"
         + f"• Download Speed: **{speed_str}**\n"
-        + f"• Status: 🟢 Internet Connection Operational"
+        + f"• Status: {status}"
     )

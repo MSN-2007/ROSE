@@ -422,6 +422,8 @@ def get_largest_files(path: str = "downloads", count: int = 10) -> str:
 def get_disk_usage(path: str = "home") -> str:
     try:
         target = _resolve_path(path)
+        while not target.exists() and target != target.parent:
+            target = target.parent   # the same disk, even if the folder isn't there
         usage  = shutil.disk_usage(target)
         pct    = usage.used / usage.total * 100
         return (

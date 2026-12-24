@@ -71,8 +71,8 @@ def match_fast_intent(text: str) -> Intent | None:
     if m := re.fullmatch(r"(?:turn )?(?:the )?(volume|brightness) (up|down)|turn (up|down) the (volume|brightness)", low):
         what, way = m.group(1) or m.group(4), m.group(2) or m.group(3)
         return "computer_settings", {"action": f"{what}_{way}"}, f"{what.title()} {way}."
-    if re.fullmatch(r"(?:mute|unmute)(?: the)?(?: volume| sound| computer)?", low):
-        return "computer_settings", {"action": "mute"}, "Done."
+    if m := re.fullmatch(r"(mute|unmute)(?: the)?(?: volume| sound| computer)?", low):
+        return "computer_settings", {"action": m.group(1)}, "Done."
     if re.fullmatch(r"(?:system status|(?:how(?:'s| is) )?(?:my |the )?(?:computer|system|pc) (?:doing|status))", low):
         return "system_status", {}, ""
     if m := re.fullmatch(r"(?:open|launch|start) ([\w+ ]{2,30})", t, re.I):

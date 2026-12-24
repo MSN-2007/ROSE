@@ -170,7 +170,7 @@ Fourteen step-by-step guides are included. Add your own, or let it draft one fro
 <td width="50%" valign="top">
 
 **⏰ Automates**<br>
-Scheduled requests, topic watching, reminders and a morning briefing.
+Scheduled requests, topic watching, reminders and a morning briefing. Long jobs can wait until you're away from the computer.
 
 </td>
 <td width="50%" valign="top">
@@ -205,6 +205,20 @@ Letters, essays, emails and documents, in your tone.
 
 **🔧 Controls hardware**<br>
 Finds ESP32, ESP8266, Arduino and Raspberry Pi boards, writes starter code, sends commands you approve, and learns from your notes.
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+**📄 Works on your files**<br>
+Reads PDFs and Word documents, sorts and filters spreadsheets, writes down what is said in a recording or video, and converts pictures. It saves a new copy and leaves your original alone.
+
+</td>
+<td width="50%" valign="top">
+
+**🌙 Waits for a quiet moment**<br>
+Queue a heavy job on the Automations page. It starts after ten minutes without anyone at the computer, if it is plugged in and not busy.
 
 </td>
 </tr>
@@ -365,7 +379,7 @@ AI agents and people work on this repository together. Read [AGENTS.md](AGENTS.m
 
 ## Not built yet
 
-An iPhone app (use the browser there), PaddleOCR and Google Drive. Image generation needs your own Stable Diffusion server.
+An iPhone app (use the browser there), PaddleOCR and Google Drive. Image generation needs your own Stable Diffusion server. Converting or trimming audio and video needs [ffmpeg](https://ffmpeg.org/download.html).
 
 ## License
 

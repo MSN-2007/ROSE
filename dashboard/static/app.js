@@ -616,17 +616,21 @@ const views = {
       const m = v.match(/^(\d+) (\d+) \* \* (\S+)$/), day = m && DAYS.find(([d]) => d === m[3]);
       return day ? `${day[1]} at ${m[2].padStart(2, "0")}:${m[1].padStart(2, "0")}` : `Schedule ${v}`;
     };
-    const plain = (x) => x.schedule_type === "cron" ? cron(x.schedule_value) : x.schedule_type === "once" ? "Once" : `Every ${x.schedule_value >= 3600 ? `${+(x.schedule_value / 3600).toFixed(1)} hours` : `${+(x.schedule_value / 60).toFixed(1)} minutes`}`;
-    const DAYS = [["*", "Every day"], ["1-5", "Weekdays"], ["0,6", "Weekends"], ...["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"].map((d, i) => [String(i), `Every ${d}`]), ["once", "Only once"]];
+    const plain = (x) => x.schedule_type === "cron" ? cron(x.schedule_value) : x.schedule_type === "once" ? "Once" : x.schedule_type === "idle" ? "When you're away" : `Every ${x.schedule_value >= 3600 ? `${+(x.schedule_value / 3600).toFixed(1)} hours` : `${+(x.schedule_value / 60).toFixed(1)} minutes`}`;
+    const DAYS = [["*", "Every day"], ["1-5", "Weekdays"], ["0,6", "Weekends"], ...["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"].map((d, i) => [String(i), `Every ${d}`]), ["once", "Only once"], ["idle", "Once, when I'm away from the computer"]];
+    const time = field("Time", "time", { type: "time", value: "08:30", required: true });
+    const repeat = field("Repeat", "days", { options: DAYS, value: "*" }, "For long jobs, choose “when I'm away”. ROSE starts after 10 minutes without anyone at the computer, if it is plugged in and not busy.");
+    repeat.addEventListener("change", (e) => { time.hidden = time.querySelector("input").disabled = e.target.value === "idle"; });
     return page("Automations", "Things ROSE does on its own while it is running. Steps that need approval still wait for you.",
-      block("Scheduled", rows(t.tasks, (x) => li(x.prompt, plain(x) + (x.enabled && x.next_run ? `. Next: ${when(x.next_run * 1000)}` : ". Off"),
+      block("Scheduled", rows(t.tasks, (x) => li(x.prompt, plain(x) + (x.enabled && x.next_run ? `. Next: ${when(x.next_run * 1000)}` : x.schedule_type !== "idle" ? ". Off" : x.enabled ? ". Waiting" : x.last_run ? `. Started ${when(x.last_run)}` : ". Off"),
           h("input", { type: "checkbox", checked: x.enabled, "aria-label": "On", onchange: (e) => act(api(`/api/scheduler/tasks/${x.id}/toggle`, { body: { enabled: e.target.checked } }), "Saved.") }), remove("Delete", `/api/scheduler/tasks/${x.id}`)), "Nothing scheduled. Add your first one below."),
         form("Schedule it", (v) => {
+          if (v.days === "idle") return act(api("/api/scheduler/tasks", { body: { prompt: v.prompt, schedule_type: "idle" } }), "Queued.");
           const [hh, mm] = v.time.split(":").map(Number);
           const next = new Date(); next.setHours(hh, mm, 0, 0); if (next <= new Date()) next.setDate(next.getDate() + 1);
           const local = new Date(next - next.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
           return act(api("/api/scheduler/tasks", { body: { prompt: v.prompt, ...(v.days === "once" ? { schedule_type: "once", schedule_value: local } : { schedule_type: "cron", schedule_value: `${mm} ${hh} * * ${v.days}` }) } }), "Scheduled.");
-        }, field("What should ROSE do?", "prompt", { required: true, placeholder: "Give me my morning briefing" }), field("Time", "time", { type: "time", value: "08:30", required: true }), field("Repeat", "days", { options: DAYS, value: "*" }))),
+        }, field("What should ROSE do?", "prompt", { required: true, placeholder: "Give me my morning briefing" }), time, repeat)),
       block("Topics to watch", h("p", { class: "hint" }, "Checked once a day. ROSE tells you when there is a new headline."),
         rows(m.monitors, (x) => li(x, null, h("button", { class: "plain", onclick: () => act(api("/api/monitors", { body: { action: "remove", topic: x } }), "Removed.") }, "Stop")), "Not watching anything."),
         form("Watch it", (v) => act(api("/api/monitors", { body: { action: "add", ...v } }), "Watching."), field("Topic", "topic", { required: true, placeholder: "James Webb telescope" }))));

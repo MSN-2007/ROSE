@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import Optional
 
 import numpy as np
-import sounddevice as sd
 
 try:
     import cv2
@@ -88,8 +87,7 @@ _SYSTEM_PROMPT = (
     "Describe objects, text, people, components, and their context clearly. "
     "For technical questions (circuits, code, hardware) give specific, expert answers. "
     "Be concise — 2-4 sentences — unless the question demands more detail. "
-    "Speak directly to the user ('I can see...', 'You have...'). "
-    "Address the user as 'sir' depending on the language they used."
+    "Speak directly to the user ('I can see...', 'You have...')."
 )
 
 
@@ -367,6 +365,7 @@ class _VisionSession:
             raise  
 
     async def _play_loop(self) -> None:
+        import sounddevice as sd   # only speech needs it; reading the screen must work without
         stream = sd.RawOutputStream(
             samplerate=_RECEIVE_SAMPLE_RATE,
             channels=_CHANNELS,

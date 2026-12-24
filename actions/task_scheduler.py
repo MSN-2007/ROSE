@@ -1,7 +1,8 @@
 """
 actions/task_scheduler.py — ROSE Task Scheduler
 
-Provides background scheduling for cron, interval, and one-off tasks.
+Provides background scheduling for cron, interval, and one-off tasks, and for
+heavy jobs ("idle") that wait until nobody is using the computer.
 Tasks are persisted to memory/scheduled_tasks.json.
 """
 
@@ -27,6 +28,7 @@ _lock = threading.RLock()
 
 
 MIN_INTERVAL_SEC = 30
+IDLE_GAP_SEC = 60   # between idle checks, and between two idle jobs
 _CRON_NAMES = {n: i for i, n in enumerate(
     "jan feb mar apr may jun jul aug sep oct nov dec".split(), 1)}
 _DOW_NAMES = {n: i for i, n in enumerate("sun mon tue wed thu fri sat".split())}
@@ -90,6 +92,8 @@ def next_cron_run(spec: str, after: datetime) -> datetime:
 
 def _first_run(schedule_type: str, value: str, now: float) -> float:
     """Validate a schedule and return its first run time. Raises ValueError."""
+    if schedule_type == "idle":
+        return 0.0   # no clock time: the idle check decides
     if schedule_type == "interval":
         secs = float(value)
         if not MIN_INTERVAL_SEC <= secs < float("inf"):
@@ -109,8 +113,8 @@ def _first_run(schedule_type: str, value: str, now: float) -> float:
 class ScheduledTask:
     id: str
     prompt: str
-    schedule_type: str  # "interval" | "cron" | "once"
-    schedule_value: str  # interval seconds, cron spec, or ISO datetime
+    schedule_type: str  # "interval" | "cron" | "once" | "idle"
+    schedule_value: str  # interval seconds, cron spec, ISO datetime, or empty for idle
     enabled: bool = True
     next_run: float = 0.0
     last_run: str | None = None
@@ -140,12 +144,18 @@ class TaskScheduler:
 
     def __init__(self, callback: Callable[[str, ScheduledTask], Any] | None = None) -> None:
         self._callback = callback
+        self._idle_check: Callable[[], bool] | None = None
+        self._next_idle_look = 0.0
         self._running = False
         self._thread: threading.Thread | None = None
         TASKS_FILE.parent.mkdir(parents=True, exist_ok=True)
 
     def set_callback(self, callback: Callable[[str, ScheduledTask], Any]) -> None:
         self._callback = callback
+
+    def set_idle_check(self, check: Callable[[], bool]) -> None:
+        """`check` says whether an "idle" job may start now."""
+        self._idle_check = check
 
     def _load_tasks(self) -> list[ScheduledTask]:
         with _lock:
@@ -246,12 +256,32 @@ class TaskScheduler:
             if due:
                 self._save_tasks(tasks)
 
-        for task in due:
+        job = self._take_idle_job(now)
+        for task in [*due, *([job] if job else [])]:
             if self._callback:
                 try:
                     self._callback(task.prompt, task)
                 except Exception as e:
                     logger.error(f"Task callback error: {e}")
+
+
+    def _take_idle_job(self, now: float) -> ScheduledTask | None:
+        """The oldest waiting idle job, once nobody is using the computer. It is marked done as it starts."""
+        def waiting(tasks: list[ScheduledTask]) -> list[ScheduledTask]:
+            return [t for t in tasks if t.enabled and t.schedule_type == "idle"]
+
+        if not self._idle_check or now < self._next_idle_look or not waiting(self._load_tasks()):
+            return None
+        self._next_idle_look = now + IDLE_GAP_SEC
+        if not self._idle_check():   # outside the lock: it takes a moment
+            return None
+        with _lock:
+            tasks = self._load_tasks()
+            job = next(iter(waiting(tasks)), None)
+            if job:
+                job.enabled, job.last_run = False, datetime.now(timezone.utc).isoformat()
+                self._save_tasks(tasks)
+        return job
 
 
 _scheduler_instance = TaskScheduler()

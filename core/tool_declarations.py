@@ -807,7 +807,7 @@ TOOL_DECLARATIONS = [
     },
     {
         "name": "schedule_task",
-        "description": "Schedules something for you to do repeatedly, such as every morning, or once at a later time.",
+        "description": "Schedules something for you to do repeatedly, such as every morning, once at a later time, or once when the user is away from the computer (idle), which suits long or heavy jobs.",
         "parameters": {
             "type": "OBJECT",
             "properties": {
@@ -821,11 +821,11 @@ TOOL_DECLARATIONS = [
                 },
                 "schedule_type": {
                     "type": "STRING",
-                    "description": "cron | interval | once"
+                    "description": "cron | interval | once | idle"
                 },
                 "schedule_value": {
                     "type": "STRING",
-                    "description": "Cron like '30 8 * * mon-fri', seconds, or an ISO date and time"
+                    "description": "Cron like '30 8 * * mon-fri', seconds, or an ISO date and time. Leave out for idle"
                 },
                 "task_id": {
                     "type": "STRING",

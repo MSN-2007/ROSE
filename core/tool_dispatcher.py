@@ -91,6 +91,9 @@ class ToolDispatcher:
 
         if name == "smart_home":
             self._resolve_device(args)
+        if missing := self._missing(name, args):
+            self._local.status = "error"
+            return f"{name} was not run: {', '.join(missing)} is missing. Call it again with every detail."
         description = self._describe(name, args)
         concern = "" if by_user else self.outside.concern(name, args)
         approved = bool(concern) or self._broker.classify_tier(name, args) >= 2
@@ -114,6 +117,15 @@ class ToolDispatcher:
             return f"Dry run only, nothing changed. This would run: {description}"
         self._local.status = "error"
         return f"{name} failed: {res.get('error', 'unknown error')}"
+
+    def _missing(self, name: str, args: dict[str, Any]) -> list[str]:
+        """Required details left out of a call that needs approval, so the user is never asked to approve nothing."""
+        if self._broker.classify_tier(name, args) < 2:
+            return []   # harmless tools ask for what they need themselves
+        from core.tool_declarations import TOOL_DECLARATIONS
+        spec = next((t["parameters"] for t in TOOL_DECLARATIONS if t["name"] == name), {})
+        return [key for key in spec.get("required") or [] if args.get(key) is None
+                and "default:" not in spec["properties"][key].get("description", "")]
 
     @staticmethod
     def _describe(name: str, args: dict[str, Any]) -> str:
@@ -257,10 +269,12 @@ class ToolDispatcher:
                 task = sched.add_task(str(a["prompt"]), str(a.get("schedule_type") or "cron"), str(a.get("schedule_value") or ""))
             except (ValueError, TypeError) as e:
                 return f"That schedule isn't valid: {e}"
+            if task["schedule_type"] == "idle":
+                return f"Queued. It runs once, when the user has been away from the computer for a while. Id {task['id']}."
             return f"Scheduled. First run: {datetime.fromtimestamp(task['next_run']):%A %d %B, %H:%M}. Id {task['id']}."
         if action == "remove":
             return "Removed." if sched.remove_task(str(a.get("task_id", ""))) else "No task has that id."
-        return "\n".join(f"- {t['prompt']} ({t['schedule_type']} {t['schedule_value']}, id {t['id']}"
+        return "\n".join(f"- {t['prompt']} ({'when the user is away' if t['schedule_type'] == 'idle' else t['schedule_type'] + ' ' + t['schedule_value']}, id {t['id']}"
                          f"{'' if t['enabled'] else ', off'})" for t in sched.list_tasks()) or "Nothing is scheduled."
 
     def _t_generate_image(self, a: dict) -> str:

@@ -20,11 +20,12 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import inspect
 import json
+import logging
 import re
 import sys
 import time
-import traceback
 from pathlib import Path
 from threading import Lock
 from typing import Any
@@ -253,6 +254,10 @@ class SkillManager:
             fn  = getattr(mod, "run", None)
             if fn is None:
                 return f"Skill '{skill_id}' has no run() function."
+            try:
+                inspect.signature(fn).bind(**kwargs)
+            except TypeError as e:
+                raise TypeError(f"{e}. It takes: {_signature(fn)}") from None
             result = fn(**kwargs)
             latency_ms = (time.perf_counter() - t0) * 1000.0
             try:
@@ -273,7 +278,13 @@ class SkillManager:
                 )
             except Exception:
                 pass
-            return f"Skill '{skill_id}' error:\n{traceback.format_exc()}"
+            logging.getLogger(__name__).error("Skill %s failed", skill_id, exc_info=True)
+            return f"Skill '{skill_id}' error: {type(exc).__name__}: {exc}"
+
+
+def _signature(fn: Any) -> str:
+    params = inspect.signature(fn).parameters.values()
+    return ", ".join(p.name + ("" if p.default is p.empty else " (optional)") for p in params) or "nothing"
 
 
 # Global instance
