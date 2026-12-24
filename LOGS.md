@@ -86,3 +86,21 @@ Copy and append this template under **Agent Activity Log** (newest entries at th
   - `dashboard/static/vendor/three.js` is a trimmed Three.js r188 bundle. Export more names from it before using them in `scene.js`.
   - New files the server should serve must be listed in `_STATIC` in `dashboard/server.py`.
 - **Handoff / Next Step:** Try it with a real model, microphone, Windows and macOS.
+
+### [2026-12-24 18:25] — Antigravity — Sync with main, Task-First README Rewrite & Direct CLI `--skill`
+- **Branch / Commit:** `main`
+- **Scope:** Fast-forward pulled remote contributor commits (`c6171a6..6564a95`), rewrote `readme.md` for task-first / headless positioning while preserving all new features, added "Task Execution First, Minimal UI" rules to `AGENTS.md`, `VISION.md`, and `STANDARDS.md`, added `--skill` / `--args` CLI runner to `main.py`, and protected Windows `memcompression` / `msmpeng.exe` in `skills/catalog/ram_optimizer.py`.
+- **Files Touched:** `readme.md`, `AGENTS.md`, `VISION.md`, `STANDARDS.md`, `main.py`, `skills/catalog/ram_optimizer.py`, `LOGS.md`, `PROGRESS.md`
+- **Verification:** `python run_tests.py` (pytest suite) + `python main.py --skill ram_optimizer`
+- **Decisions / Gotchas:**
+  - Always run `git pull --rebase origin main` before pushing since multiple agents/contributors are actively committing to `main`.
+- **Handoff / Next Step:** Wire `ConnectorManager.send_message()` into `core/tool_declarations.py` and `core/tool_dispatcher.py`.
+
+### [2026-12-24 18:24] — Antigravity — Enforce Task-First / Headless Architecture
+- **Branch / Commit:** `main` (working tree)
+- **Scope:** Added `core/headless_ui.py` and `--headless` / `--skill` CLI modes in `main.py` (lazy-importing `ui.py` only when UI mode is used); added "Task Execution First, Minimal UI" operating principle to `AGENTS.md`, `VISION.md`, and `STANDARDS.md`; added `memcompression` and `msmpeng.exe` to protected Windows processes in `ram_optimizer.py` after live testing.
+- **Files Touched:** `core/headless_ui.py`, `main.py`, `skills/catalog/ram_optimizer.py`, `AGENTS.md`, `VISION.md`, `STANDARDS.md`, `LOGS.md`, `PROGRESS.md`
+- **Verification:** Live headless CLI execution of `ram_optimizer`, `model_selector`, and `hardware_controller` via `main.py --skill ...` — exit code 0, zero GUI loaded.
+- **Decisions / Gotchas:**
+  - `JarvisUI` is now lazy-imported inside `main()` only when running in desktop UI mode, so headless/CLI/server/Raspberry Pi runs pay zero Tkinter/GUI RAM overhead.
+- **Handoff / Next Step:** All future agents must keep new features headlessly callable and prioritize task completion over UI work.

@@ -28,6 +28,7 @@ Before making any code or documentation changes, every agent MUST:
 4. **Preserve Documentation Integrity**: Update `LOGS.md` on every task/handoff, append to `PROGRESS.md` at session end, and update `FEATURES.md`, `STANDARDS.md`, `GAP_ANALYSIS.md`, or `readme.md` whenever architecture or capabilities change.
 5. **No Secrets in Git**: Never hardcode or commit API keys, tokens, OTPs, or credentials. Use environment variables or git-ignored local files (`config/api_keys.json`).
 6. **Verify Before Handoff**: Always run the verification suite (`python run_tests.py`) after code changes and record the exact test result in `LOGS.md` and `PROGRESS.md`.
+7. **Task Execution First, Minimal UI**: Project ROSE is a **work and task-completion engine**, not a UI showcase. Prioritize reliable tool execution, self-improving skills, hardware/RAM/model optimization, and connectors over visual polish, animations, or HUD cosmetics. Every new capability MUST work headlessly (`python main.py --headless` or `--skill <name>`) without depending on `ui.py`. Do not spend cycles redesigning UI aesthetics unless explicitly requested by the user.
 
 ---
 

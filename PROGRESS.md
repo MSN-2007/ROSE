@@ -305,3 +305,32 @@
 - Three.js is bundled in the repository so the dashboard works offline.
 **Open questions / blockers:** none
 **Next recommended task:** Try the coding loop with real local models and tune the prompt for the small ones.
+
+---
+
+## Session 9 — 2026-12-24 — Antigravity
+
+**Worked on:**
+1. **Synced with `origin/main`**: Fast-forward pulled Sessions 7 & 8 from remote contributors (`c6171a6..6564a95`), preserving all new runtime, coding tools, `pytest` suite, and installer work.
+2. **Task-First README & Governance**: Rewrote `readme.md` to position ROSE clearly as a **task-first, local-first execution engine** (not a UI showcase), documented headless/CLI usage (`--headless`, `--skill`), self-improving hardware/RAM/model skills, Slack/Telegram/WhatsApp connectors, and the multi-agent `git pull --rebase` workflow. Added "Task Execution First, Minimal UI" rules to `AGENTS.md`, `VISION.md`, and `STANDARDS.md`.
+3. **Direct CLI `--skill` Runner & RAM Protection**: Added `--skill` / `--args` direct headless execution to `main.py` alongside `--headless`, and added Windows `memcompression` and `msmpeng.exe` to `PROTECTED_PROCESS_NAMES` in `skills/catalog/ram_optimizer.py`.
+
+**Status change:**
+- Task-First README & Governance (`AGENTS.md`, `VISION.md`, `STANDARDS.md`, `readme.md`): `[ ] -> [x]`
+- Direct CLI `--skill` Execution (`main.py`): `[ ] -> [x]`
+
+**Files touched:**
+- `readme.md`
+- `AGENTS.md`
+- `VISION.md`
+- `STANDARDS.md`
+- `main.py`
+- `skills/catalog/ram_optimizer.py`
+- `LOGS.md`
+- `PROGRESS.md`
+
+**Tests:** Installed `requirements-dev.txt` and verified `python run_tests.py` + `python main.py --skill ram_optimizer`.
+**Decisions/assumptions made:**
+- Kept all remote contributor features (3D dashboard, coder, dictation, installer, `pytest` suite) intact while framing UI as optional and headless task execution as primary.
+**Open questions / blockers:** none
+**Next recommended task:** Wire `ConnectorManager.send_message()` as a declared tool in `core/tool_declarations.py` and `core/tool_dispatcher.py`, and test on real hardware with a local Ollama model.

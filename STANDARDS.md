@@ -19,6 +19,7 @@ New tools default to the highest tier that could plausibly apply until a human d
 - Prefer small, single-purpose modules over large files — each tool integration is its own file under `tools/`.
 - No hardcoded credentials, tokens, or API keys anywhere in the repo — use environment variables or a git-ignored local secrets file.
 - Every Tier 2/3 tool function must accept and honor a `dry_run` flag that reports what it *would* do without doing it.
+- **Task-first / UI minimalism**: All tools, skills, and connectors must work headlessly without importing or requiring `ui.py`. Do not couple task execution to GUI widgets, and avoid spending effort on UI cosmetics unless explicitly requested.
 
 ## Testing
 
