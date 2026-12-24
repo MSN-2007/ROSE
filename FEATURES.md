@@ -5,9 +5,9 @@ Status legend: `[ ]` planned · `[~]` in progress · `[x]` done · `[!]` blocked
 Agents: only build items under "Core roadmap." Items under "Proposed additions" need to be promoted into the roadmap by the user before you implement them.
 
 ## Phase 1 — Core voice & wake word
-- [~] Custom multi-phrase wake word (transcript matching works, see core/wake_word.py; acoustic Porcupine training not built)
+- [x] Custom wake phrase, heard in the sound itself and taught from five recordings (tested with synthetic voices only) (ref: core/wake_word.py)
 - [x] Local STT pipeline (faster-whisper) (not yet tried on real audio hardware)
-- [~] Local TTS pipeline (Kokoro done; XTTS v2 voice clone not built)
+- [x] Local TTS pipeline: Kokoro, and an optional XTTS v2 cloned voice (the model itself has not been run yet) (ref: core/tts.py)
 - [x] Local LLM serving via Ollama, single-node
 - [x] Hybrid keyboard text and voice input (ref: Mark-L)
 - [x] Silent auto language detection & adaptation (ref: Mark-L)
@@ -35,12 +35,12 @@ Agents: only build items under "Core roadmap." Items under "Proposed additions" 
 ## Phase 3 — Mobile companion & networking
 - [x] WebSocket server on orchestrator (token auth, rate limiting, signed commands)
 - [x] Web dashboard — local config/control UI with dynamic content panel and QR-pairing handoff (ref: OpenJarvis frontend/, Mark-L remote dashboard + dynamic content panel)
-- [~] Mobile client app (installable web app with voice in/out and approvals; no push notifications)
-- [ ] Tailscale remote access setup
+- [x] Mobile client: Android app with chat, dictation, approvals and notifications, and an installable web app for other phones (not yet tried on a real phone) (ref: mobile/android/)
+- [x] Tailscale remote access from Settings (tested against a stand-in) (ref: core/tailscale.py)
 - [x] Live persona & identity customization via UI/config (ref: Mark-L)
 
 ## Phase 4 — Cluster, Agents & Data Connectors
-- [ ] `exo` cluster setup across 4x M5 (wired 2.5GbE)
+- [~] `exo` cluster: ROSE finds it, loads a model across the computers and uses it (tested against a stand-in; not yet tried on the 4x M5) (ref: core/cluster.py)
 - [x] Compute-aware job scheduler for cluster (queues heavy jobs for idle time) (ref: compute_scheduler.py)
 - [x] Task scheduler — cron/interval/once scheduled background execution (ref: OpenJarvis scheduler)
 - [x] Personal data source connectors — Gmail, GCalendar, Slack, Notion, RSS, Obsidian, Home Assistant (GDrive not built) (ref: OpenJarvis connectors)

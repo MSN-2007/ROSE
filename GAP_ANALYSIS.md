@@ -41,11 +41,7 @@ The following features were evaluated but deliberately skipped or excluded from 
 
 `FEATURES.md` holds the live status of every item. Still open:
 
-- Acoustic wake word trained on samples (Porcupine). Transcript matching is in place.
-- XTTS v2 voice cloning.
 - PaddleOCR + Surya. Tesseract is in place.
 - Google Drive connector.
-- Native mobile app and push notifications. The dashboard installs as a web app.
-- Tailscale setup.
-- `exo` cluster.
+- iPhone app. The dashboard installs as a web app there.
 - Built-in image model. An external Stable Diffusion server is needed.

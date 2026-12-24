@@ -94,7 +94,7 @@ Say what you want built or fixed. ROSE reads the files, writes the change, runs 
 - New files are written straight away. Changes to existing files and every command wait for you, with the exact change shown.
 - After you approve a step, it carries on by itself.
 
-**How good is it?** That depends on the model. The small models that run on a normal laptop can write scripts and simple pages, and they make mistakes. For results close to Claude, connect Claude itself: in Settings, choose an OpenAI-style server, enter `https://api.anthropic.com`, your own API key and a model name. That costs money per use and sends your requests to that service.
+**How good is it?** That depends on the model. The small models that run on a normal laptop can write scripts and simple pages, and they make mistakes. For the best results, connect a larger hosted model: in Settings, choose an OpenAI-style server, then enter its address, your own API key and a model name. That costs money per use and sends your requests to that service.
 
 ## Talk instead of typing
 
@@ -102,6 +102,20 @@ Say what you want built or fixed. ROSE reads the files, writes the change, runs 
 - **Talk** is a spoken conversation: ROSE listens, answers aloud and listens again.
 
 Speech is recognised on your computer and isn't stored.
+
+### Say "Hey Rose"
+
+Turn on **Wait for a wake phrase** in Settings and ROSE listens for "Hey Rose" by itself. It recognises the sound of the phrase, so other talk is never written down. To use another phrase, record it five times under **Wake phrase**. It is most reliable for the voice that taught it.
+
+### Give it your voice
+
+ROSE can speak in a voice copied from a 30-second recording, on your own computer. Only use your own voice, or one you have permission for. This is an optional download of a few gigabytes, and the voice model's licence allows non-commercial use only:
+
+```bash
+python setup.py --voice-cloning
+```
+
+Then record under **Your own voice** in Settings, and choose **My cloned voice**. A graphics card makes it much faster.
 
 ## What it does
 
@@ -253,6 +267,10 @@ ROSE learns in four ways:
 
 You can read and delete everything it has learned. This guides the model through its instructions; it does not retrain the model.
 
+## Use several computers as one
+
+[exo](https://github.com/exo-explore/exo) joins the computers on your network to run a model that is too large for one. Start it on each of them. ROSE finds it, and **Several computers as one** in Settings lets you pick a model.
+
 ## You stay in control
 
 <p align="center"><img src="docs/images/approvals.png" alt="An approval request showing the exact code change, with Approve and Reject buttons" width="760"></p>
@@ -272,9 +290,13 @@ The model can't approve its own actions. Requests expire after 15 minutes.
 
 <img src="docs/images/phone.png" alt="ROSE on a phone in dark mode" width="240" align="right">
 
-In Settings, choose **Connect a phone** and scan the code. Your phone needs to be on the same Wi-Fi. The first visit shows a certificate warning because your own computer made the certificate.
+In Settings, choose **Connect a phone**. You get two codes: one opens ROSE in the phone's browser, the other is for the Android app. Each works once. Until you connect a phone, ROSE only listens on your own computer.
 
-Each code works once. Until you connect a phone, ROSE only listens on your own computer.
+**In the browser.** Works on any phone on the same Wi-Fi. The first visit shows a certificate warning because your own computer made the certificate.
+
+**The Android app.** Chat, dictate, and approve steps from a notification, without any cloud service in between. It connects only to the computer you paired it with. Build it with the [steps here](mobile/android/README.md).
+
+**Away from home.** Install [Tailscale](https://tailscale.com/download) on both devices, sign in, then choose **Turn on** under **Away from home**. Only your own signed-in devices can reach it. It is never published to the internet.
 
 <br clear="right">
 
@@ -320,6 +342,7 @@ rose_platform/   Windows, Linux and macOS differences
 dashboard/       web server and pages
 memory/          database, conversations, facts about you, settings
 skills/          SKILL.md library and Python skills
+mobile/android/  the phone app
 ```
 
 Every tool call goes through `ToolDispatcher` and then the security broker. To add a tool, declare it in `core/tool_declarations.py`, map it in `core/tool_dispatcher.py` and give it a tier in `actions/security_broker.py`. It must work without the desktop window. See [ARCHITECTURE.md](docs/ARCHITECTURE.md) for how it fits together, [STANDARDS.md](STANDARDS.md) for the rules and [FEATURES.md](FEATURES.md) for the roadmap.
@@ -328,7 +351,7 @@ AI agents and people work on this repository together. Read [AGENTS.md](AGENTS.m
 
 ## Not built yet
 
-A native mobile app, acoustic wake-word detection, voice cloning, Tailscale setup and model clusters. Image generation needs your own Stable Diffusion server.
+An iPhone app (use the browser there), PaddleOCR and Google Drive. Image generation needs your own Stable Diffusion server.
 
 ## License
 

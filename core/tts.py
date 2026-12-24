@@ -4,6 +4,7 @@ Text-to-Speech engines for MARK XL.
 EdgeTTS     – free Microsoft TTS (internet required, no API key)
 Kokoro      – fully offline neural TTS (~330 MB model)
 ElevenLabs  – cloud API (API key required, best quality)
+XTTS v2     – offline, speaks in a cloned voice (optional install)
 """
 from __future__ import annotations
 
@@ -11,6 +12,7 @@ import asyncio
 import os
 import queue as _queue
 import threading
+from pathlib import Path
 from typing import Callable, Optional
 
 import numpy as np
@@ -399,6 +401,52 @@ class ElevenLabsTTSEngine:
         _play_audio_bytes(resp.content)
 
 
+VOICE_SAMPLE = Path(__file__).resolve().parent.parent / "memory" / "voice" / "sample.wav"
+
+
+def save_voice_sample(audio: np.ndarray, rate: int = 16_000) -> float:
+    """Keep the recording a cloned voice is made from. Returns its length in seconds."""
+    import wave
+    seconds = len(audio) / rate
+    if not 6 <= seconds <= 60:
+        raise ValueError("Record between 6 and 60 seconds of clear speech.")
+    if float(np.sqrt(np.mean(audio ** 2))) < 0.005:
+        raise ValueError("The recording is too quiet. Move closer to the microphone and try again.")
+    VOICE_SAMPLE.parent.mkdir(parents=True, exist_ok=True)
+    partial = VOICE_SAMPLE.with_suffix(".part")
+    with wave.open(str(partial), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes((np.clip(audio / max(float(np.abs(audio).max()), 1e-6) * 0.9, -1, 1) * 32767).astype("<i2").tobytes())
+    os.chmod(partial, 0o600)
+    os.replace(partial, VOICE_SAMPLE)
+    return seconds
+
+
+class XTTSEngine:
+    """A cloned voice with XTTS v2, on this computer. The model is about 2 GB and downloads once."""
+
+    MODEL = "tts_models/multilingual/multi-dataset/xtts_v2"
+
+    def __init__(self, language: str = "en") -> None:
+        if not VOICE_SAMPLE.exists():
+            raise RuntimeError("Record a voice first, in Settings.")
+        try:
+            import torch
+            from TTS.api import TTS
+        except ImportError as e:
+            raise RuntimeError("Voice cloning isn't installed. Run: python setup.py --voice-cloning") from e
+        # The model asks for this in a terminal prompt. It was already accepted in Settings, or this isn't reached.
+        os.environ["COQUI_TOS_AGREED"] = "1"
+        self._language = language
+        self._tts = TTS(self.MODEL).to("cuda" if torch.cuda.is_available() else "cpu")
+
+    def speak(self, text: str) -> None:
+        samples = self._tts.tts(text=text, speaker_wav=str(VOICE_SAMPLE), language=self._language)
+        _play_np(np.asarray(samples, dtype=np.float32), 24_000)
+
+
 # ---------------------------------------------------------------------------
 # Thread-safe player wrapper
 # ---------------------------------------------------------------------------
@@ -459,6 +507,10 @@ def create_tts_player(config: dict) -> TTSPlayer:
         api_key  = config.get("elevenlabs_api_key", "")
         voice_id = config.get("tts_voice", "pNInz6obpgDQGcFmaJgB")
         engine   = ElevenLabsTTSEngine(api_key=api_key, voice_id=voice_id)
+    elif engine_name == "xtts":
+        if not config.get("xtts_licence_accepted"):
+            raise RuntimeError("Accept the voice model's licence in Settings first.")
+        engine = XTTSEngine(language=str(config.get("tts_language") or "en"))
     else:   # edgetts (default)
         voice  = config.get("tts_voice", "en-GB-SoniaNeural")
         engine = EdgeTTSEngine(voice=voice)

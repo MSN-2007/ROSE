@@ -10,6 +10,7 @@ import ipaddress
 import os
 import socket
 from pathlib import Path
+from typing import Any
 
 CERT_DIR = Path(__file__).resolve().parent.parent / "config" / "certs"
 
@@ -68,7 +69,13 @@ def ensure_certificate(ip: str) -> tuple[Path, Path]:
         except Exception:
             pass
     CERT_DIR.mkdir(parents=True, exist_ok=True)
-    key = ec.generate_private_key(ec.SECP256R1())
+    key: Any = None
+    if key_file.exists():   # keep the key, so the phone app still recognises this computer after a renewal
+        try:
+            key = serialization.load_pem_private_key(key_file.read_bytes(), None)
+        except Exception:
+            pass
+    key = key or ec.generate_private_key(ec.SECP256R1())
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "ROSE on this network")])
     cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
             .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(days=1))
@@ -82,6 +89,18 @@ def ensure_certificate(ip: str) -> tuple[Path, Path]:
                                   serialization.NoEncryption()))
     cert_file.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
     return cert_file, key_file
+
+
+def key_fingerprint(cert_file: Path) -> str:
+    """SHA-256 of the certificate's public key. The phone app trusts this key and no other."""
+    import base64
+    import hashlib
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import serialization
+    public = x509.load_pem_x509_certificate(cert_file.read_bytes()).public_key().public_bytes(
+        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+    return base64.urlsafe_b64encode(hashlib.sha256(public).digest()).decode().rstrip("=")
 
 
 def ensure_network_access(port: int) -> None:

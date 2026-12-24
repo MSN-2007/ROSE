@@ -329,6 +329,99 @@ async function toggleDictation() {
   } };
   rest(); micButtons();
 }
+// Record a short clip as 16 kHz int16. Stops by itself after `seconds`, or when the returned stop() is called.
+async function record(seconds, ontick = () => {}) {
+  if (mic) mic.stop();
+  if (dictation) await dictation.stop();
+  const blocks = [];
+  let count = 0, finish;
+  const done = new Promise((r) => { finish = r; });
+  const input = await openMic((b) => { blocks.push(b); count += b.length; ontick(count / RATE); if (count >= seconds * RATE) finish(); });
+  if (!input) return null;
+  return { stop: finish, clip: done.then(() => { input.close(); return new Blob(blocks); }) };
+}
+const base64 = (blob) => new Promise((r) => { const f = new FileReader(); f.onload = () => r(f.result.split(",")[1]); f.readAsDataURL(blob); });
+
+function wakeBlock(s) {
+  const clips = [], need = 5;
+  const phrase = h("input", { id: "phrase", value: s.wake_phrase, maxLength: 40, oninput: () => { clips.length = 0; draw(); } });
+  const note = h("p", { class: "hint", role: "status" }), say = h("button", { onclick: async () => {
+    say.disabled = true;
+    const r = await record(2.2);
+    if (r) { note.textContent = `Say “${phrase.value}” now…`; clips.push(await base64(await r.clip)); }
+    draw();
+  } }), teach = h("button", { class: "primary", onclick: async () => {
+    teach.disabled = say.disabled = true;
+    note.textContent = "Learning. This takes up to a minute…";
+    const r = await api("/api/voice/wake", { body: { phrase: phrase.value, recordings: clips } });
+    if (!r.ok) clips.length = 0;
+    draw(); note.textContent = r.ok ? r.message : r.error;
+  } }, "Learn it");
+  function draw() {
+    say.disabled = clips.length >= need; teach.disabled = clips.length < need;
+    say.textContent = clips.length ? `Record again (${clips.length} of ${need})` : "Record it";
+    note.textContent = clips.length >= need ? "Ready to learn." : "";
+  }
+  draw();
+  return block("Wake phrase", h("p", { class: "hint" }, "“Hey Rose” is built in. To use another phrase, or to help ROSE recognise your voice, record it five times. ROSE keeps what it learned, not the recordings."),
+    h("div", { class: "form" }, h("div", {}, h("label", { htmlFor: "phrase" }, "Phrase"), phrase)), h("div", { class: "row" }, say, teach), note);
+}
+
+function cloneBlock(s) {
+  const note = h("p", { class: "hint", role: "status" }, s.voice_sample ? "A voice is saved." : "");
+  const mine = h("input", { type: "checkbox", id: "mine", onchange: () => draw() }), licence = h("input", { type: "checkbox", id: "licence", onchange: () => draw() });
+  let live = null;
+  const button = h("button", { onclick: async () => {
+    if (live) { live.stop(); return; }
+    live = await record(30, (t) => { note.textContent = `Recording: ${Math.floor(t)} of 30 seconds. Read anything aloud.`; });
+    if (!live) return;
+    draw();
+    const clip = await live.clip;
+    live = null; draw();
+    const r = await fetch("/api/voice/sample?consent=true&licence=true", { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: clip }).then((x) => x.json()).catch(() => ({ ok: false, error: "Can't reach ROSE. Check that it is running." }));
+    note.textContent = r.ok ? r.message : r.error;
+  } });
+  const draw = () => { button.textContent = live ? "Stop recording" : s.voice_sample ? "Record a new voice" : "Record the voice"; button.disabled = !live && !(mine.checked && licence.checked); };
+  draw();
+  return block("Your own voice", h("p", { class: "hint" }, "ROSE can speak in a voice copied from a short recording. It runs on this computer. Install it once with: python setup.py --voice-cloning"),
+    h("label", { class: "switch" }, mine, "This is my voice, or I have the speaker's permission."),
+    h("label", { class: "switch" }, licence, h("span", {}, "I accept the ", h("a", { href: "https://huggingface.co/coqui/XTTS-v2/blob/main/LICENSE.txt", target: "_blank", rel: "noreferrer" }, "voice model's licence"), ", which allows non-commercial use only.")),
+    h("div", { class: "row" }, button, s.voice_sample && h("button", { onclick: () => act(api("/api/voice/sample", { method: "DELETE" }), "Voice deleted.") }, "Delete the voice")), note);
+}
+
+// The codes are SVGs made by this server, parsed as image documents.
+function qrCode(source) {
+  const svg = new DOMParser().parseFromString(source, "image/svg+xml").documentElement;
+  return source && svg.tagName === "svg" ? h("div", { class: "qr" }, document.importNode(svg, true)) : "";
+}
+function invitation(r) {
+  return [h("div", { class: "invites" },
+    h("div", {}, h("h3", {}, "In the phone's browser"), qrCode(r.qr), h("p", {}, "Scan this, or open ", h("b", {}, r.url), " and enter:"), h("p", { class: "key" }, r.key)),
+    h("div", {}, h("h3", {}, "In the ROSE Android app"), qrCode(r.app_qr), h("p", {}, "Choose Scan the code in the app."), h("button", { onclick: () => navigator.clipboard.writeText(r.app_link).then(() => toast("Copied.")) }, "Copy the code as text"))),
+    h("p", { class: "hint" }, "Use one of them. It works once, for 10 minutes.")];
+}
+function phonesBlock(s, away) {
+  const pair = h("div", { class: "block" });
+  const invite = async (path, body) => {
+    const r = await api(path, { method: "POST", ...(body ? { body } : {}) });
+    if (r.allow_url) pair.replaceChildren(h("p", {}, r.message), h("p", {}, h("a", { href: r.allow_url, target: "_blank", rel: "noreferrer" }, "Open the Tailscale page")));
+    else if (!r.ok || !r.key) toast(r.error || r.message);
+    else pair.replaceChildren(...invitation(r));
+  };
+  return block("Phones", h("p", { class: "hint" }, "On the same Wi-Fi, the browser warns about the certificate once, because this computer made it. The app checks it for you."),
+    h("div", { class: "row" }, h("button", { onclick: () => invite("/api/remote") }, "Connect a phone"),
+      s.devices > 0 && h("button", { onclick: () => act(api("/api/revoke-devices", { method: "POST" }), (r) => `Disconnected ${r.revoked}.`) }, `Disconnect all (${s.devices})`)),
+    h("h3", {}, "Away from home"), h("p", { class: "hint" }, `Reach ROSE from anywhere through your own Tailscale network. ${away.message || ""}`),
+    h("div", { class: "row" }, away.state === "ready" && h("button", { onclick: () => invite("/api/away", { on: true }) }, away.on ? "Connect a phone from anywhere" : "Turn on"),
+      away.on && h("button", { onclick: () => act(api("/api/away", { body: { on: false } }), "Turned off.") }, "Turn off")), pair);
+}
+function clusterBlock(c) {
+  if (!c.running) return block("Several computers as one", h("p", { class: "hint" }, "exo joins the computers on your network to run a model that is too large for one. Install and start it on each, then come back here. ", h("a", { href: c.guide, target: "_blank", rel: "noreferrer" }, "How to install exo")));
+  const pick = h("select", { id: "cluster-model" }, c.models.map((m) => h("option", { value: m }, c.loaded.includes(m) ? `${m} (loaded)` : m)));
+  return block("Several computers as one", h("p", { class: "hint" }, `exo is running on ${c.computers || "your"} computer${c.computers === 1 ? "" : "s"}.`),
+    c.models.length ? h("div", { class: "form" }, h("div", {}, h("label", { htmlFor: "cluster-model" }, "Model"), pick)) : empty("exo has no models to offer yet."),
+    c.models.length > 0 && h("div", { class: "row" }, h("button", { onclick: () => act(api("/api/cluster", { body: { model: pick.value } })) }, "Use this model")));
+}
 function insertText(text) {
   const box = $("message");
   if (!box || !text) return;
@@ -599,8 +692,8 @@ const views = {
   } },
 
   settings: { name: "Settings", async draw() {
-    const [s, o] = await Promise.all([api("/api/settings"), api("/api/overview")]);
-    const pair = h("div", { class: "block" }), theme = localStorage.getItem("rose_theme") || "dark";
+    const [s, o, away, group] = await Promise.all([api("/api/settings"), api("/api/overview"), api("/api/away"), api("/api/cluster")]);
+    const theme = localStorage.getItem("rose_theme") || "dark";
     const models = [...new Set([s.llm_model, ...(o.models || [])])].map((m) => [m, m]);
     return page("Settings", null,
       form("Save changes", async (v, f) => {
@@ -612,23 +705,15 @@ const views = {
         h("h2", {}, "Engine"), field("Where ROSE thinks", "mode", { options: [["local", "On this computer (private)"], ["gemini", "Google Gemini (cloud)"]], value: s.mode }, "Gemini mode sends your voice and requests to Google."),
         field("Gemini API key", "gemini_api_key", { type: "password", autocomplete: "off", placeholder: s.gemini_key_set ? "Saved. Leave empty to keep it" : "" }),
         field("Local model", "llm_model", o.models?.length ? { options: models, value: s.llm_model } : { value: s.llm_model }, o.model_online ? "Larger models follow skills and use tools more reliably." : "The model server isn't running. Install Ollama from ollama.com, then run: ollama pull " + s.llm_model),
-        field("Model server", "llm_provider", { options: [["ollama", "Ollama"], ["openai", "LM Studio, Jan or another OpenAI-style server"]], value: s.llm_provider }), field("Server address", "llm_url", { value: s.llm_url }, "A hosted OpenAI-style service works too, such as Anthropic's Claude at https://api.anthropic.com. Your requests then leave this computer."),
+        field("Model server", "llm_provider", { options: [["ollama", "Ollama"], ["openai", "LM Studio, Jan or another OpenAI-style server"]], value: s.llm_provider }), field("Server address", "llm_url", { value: s.llm_url }, "A hosted OpenAI-style service works too. Your requests then leave this computer."),
         field("Key for that service", "llm_api_key", { type: "password", autocomplete: "off", placeholder: s.llm_key_set ? "Saved. Leave empty to keep it" : "" }, "Only for hosted services. Not needed for Ollama."),
-        h("h2", {}, "Voice"), field("Speaking voice", "tts_engine", { options: [["kokoro", "Kokoro (private)"], ["edgetts", "Microsoft Edge (online)"], ["off", "Off"]], value: s.tts_engine }),
+        h("h2", {}, "Voice"), field("Speaking voice", "tts_engine", { options: [["kokoro", "Kokoro (private)"], ["edgetts", "Microsoft Edge (online)"], ["xtts", "My cloned voice (private)"], ["off", "Off"]], value: s.tts_engine }),
         field("Speech recognition", "stt_model", { options: [["tiny", "Tiny, fastest"], ["base", "Base"], ["small", "Small"], ["medium", "Medium"], ["large-v3", "Large, most accurate"]], value: s.stt_model }),
-        toggle("Wait for a wake phrase", `Only respond after "Hey ${s.assistant_name}".`, s.wake_word_enabled, null, "wake_word_enabled"),
+        toggle("Wait for a wake phrase", `Only respond after “${s.wake_phrase}”.`, s.wake_word_enabled, null, "wake_word_enabled"),
         h("h2", {}, "Behaviour"), toggle("Learn from me", "Remember corrections and suggest new skills.", s.learning_enabled, null, "learning_enabled"),
         toggle("Morning briefing", "When ROSE starts.", s.morning_brief_enabled, null, "morning_brief_enabled"), toggle("Speak up now and then", "A short check-in after a long silence.", s.proactive_enabled, null, "proactive_enabled")),
       block("Appearance", h("div", { class: "form" }, h("div", {}, h("label", { htmlFor: "theme" }, "Theme"), h("select", { id: "theme", onchange: (e) => { localStorage.setItem("rose_theme", e.target.value); applyTheme(); } }, [["dark", "Dark"], ["light", "Light"], ["auto", "Match this device"]].map(([v, t]) => h("option", { value: v, selected: v === theme }, t)))))),
-      block("Phones", h("p", { class: "hint" }, "Use ROSE from a phone on the same Wi-Fi. Your phone will warn about the certificate once, because this computer made it."),
-        h("div", { class: "row" }, h("button", { onclick: async () => {
-          const r = await api("/api/remote", { method: "POST" });
-          if (!r.ok) { toast(r.error); return; }
-          const qr = h("div", { class: "qr" }); // the code is an SVG made by this server, parsed as an image document
-          const svg = new DOMParser().parseFromString(r.qr, "image/svg+xml").documentElement;
-          if (r.qr && svg.tagName === "svg") qr.append(document.importNode(svg, true));
-          pair.replaceChildren(r.qr ? qr : "", h("p", {}, "Scan this, or open ", h("b", {}, r.url), " and enter:"), h("p", { class: "key" }, r.key), h("p", { class: "hint" }, "Works once, for 10 minutes."));
-        } }, "Connect a phone"), s.devices > 0 && h("button", { onclick: () => act(api("/api/revoke-devices", { method: "POST" }), (r) => `Disconnected ${r.revoked}.`) }, `Disconnect all (${s.devices})`)), pair));
+      wakeBlock(s), cloneBlock(s), phonesBlock(s, away), clusterBlock(group));
   } },
 };
 

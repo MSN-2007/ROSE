@@ -5,6 +5,8 @@ Two listeners share one app:
   http://localhost:8000    this computer only, signed in automatically
   https://<lan-ip>:8001    phones, only after Remote Control is turned on, paired
                            with a one-time key shown on this computer
+Away from home, Tailscale can pass requests on to the first one. They are never
+treated as local.
 
 Every /api route needs a bearer token. Because the token travels in a header
 rather than a cookie, other websites cannot forge requests. The local token is
@@ -14,6 +16,7 @@ DNS rebinding. Anything Tier 2 or 3 still goes through the security broker.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
@@ -23,14 +26,17 @@ import string
 import time
 from pathlib import Path
 from typing import Any, Awaitable, Callable
+from urllib.parse import quote
 
 import uvicorn
 from fastapi import Depends, FastAPI, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
-from dashboard.network import ensure_certificate, ensure_network_access, local_ip
+from core import cluster, tailscale
+from dashboard.network import CERT_DIR, ensure_certificate, ensure_network_access, key_fingerprint, local_ip
 from memory.config_manager import load_api_keys, update_config
 from memory.conversations import Conversations
+from memory.db import get_db
 
 logger = logging.getLogger(__name__)
 
@@ -59,7 +65,7 @@ _SETTINGS: dict[str, tuple[type, Any]] = {
     "tts_engine": (str, "kokoro"), "stt_model": (str, "base"), "wake_word_enabled": (bool, False),
     "morning_brief_enabled": (bool, True), "proactive_enabled": (bool, True), "learning_enabled": (bool, True),
 }
-_CHOICES = {"mode": {"local", "gemini"}, "llm_provider": {"ollama", "openai"}, "tts_engine": {"kokoro", "edgetts", "off"},
+_CHOICES = {"mode": {"local", "gemini"}, "llm_provider": {"ollama", "openai"}, "tts_engine": {"kokoro", "edgetts", "xtts", "off"},
             "stt_model": {"tiny", "base", "small", "medium", "large-v3"}}
 
 
@@ -72,7 +78,8 @@ class DashboardServer:
         self._ip = local_ip()
         self._local_token = secrets.token_urlsafe(32)
         self._tokens: set[str] = {self._local_token}
-        self._devices: dict[str, set[str]] = {}      # paired device token -> its session tokens
+        # hash of a paired device's token -> its session tokens. Pairing survives a restart, sessions do not.
+        self._devices: dict[str, set[str]] = {r["token_hash"]: set() for r in get_db().all("SELECT token_hash FROM devices")}
         self._pending_keys: dict[str, float] = {}
         self._failures: dict[str, list[float]] = {}
         self._clients: dict[WebSocket, str] = {}
@@ -140,6 +147,8 @@ class DashboardServer:
     @staticmethod
     def _is_local(req: Request) -> bool:
         host = req.headers.get("host", "").rsplit(":", 1)[0].lower()
+        if any(h in req.headers for h in ("x-forwarded-for", "x-forwarded-host", "tailscale-user-login")):
+            return False   # passed on by a proxy on this computer, so it came from somewhere else
         return bool(req.client) and req.client.host in ("127.0.0.1", "::1") and host in _LOCAL_HOSTS
 
     def _valid(self, token: str) -> bool:
@@ -160,7 +169,9 @@ class DashboardServer:
             return None
         session, device = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         self._tokens.add(session)
-        self._devices[device] = {session}
+        self._devices[_hash(device)] = {session}
+        with get_db().write() as db:
+            db.execute("INSERT INTO devices VALUES (?,?)", (_hash(device), time.time()))
         if self._connect_callback:
             self._connect_callback()
         return {"token": session, "device_token": device}
@@ -254,8 +265,9 @@ class DashboardServer:
         @app.post("/api/device-login")
         async def device_login(req: Request, data: dict = Depends(body)) -> dict:
             self._throttle(req)
-            device = str(data.get("device_token", ""))
+            device = _hash(str(data.get("device_token", "")))
             if device not in self._devices:
+                self._failures.setdefault(req.client.host if req.client else "?", []).append(time.time())
                 raise HTTPException(401, "This device is not paired any more.")
             session = secrets.token_urlsafe(32)
             self._tokens.add(session)
@@ -268,6 +280,12 @@ class DashboardServer:
             gone = set().union(*self._devices.values()) if self._devices else set()
             self._tokens -= gone
             self._devices.clear()
+            with get_db().write() as db:
+                db.execute("DELETE FROM devices")
+            update_config({"remote_enabled": None})
+            if self._remote:
+                self._remote.should_exit = True
+                self._remote = None
             for ws, token in list(self._clients.items()):
                 if token in gone:
                     self._clients.pop(ws, None)
@@ -279,9 +297,35 @@ class DashboardServer:
             if not self._is_local(req):
                 raise HTTPException(403, "Turn this on from the computer ROSE runs on.")
             await self.enable_remote()
-            key = self.new_key()
-            url = f"{self.get_url()}/auto-login#{key}"
-            return {"ok": True, "url": self.get_url(), "key": key, "qr": _qr_svg(url)}
+            update_config({"remote_enabled": True})   # so a paired phone still connects after a restart
+            return self._invite(self.get_url(), await asyncio.to_thread(key_fingerprint, CERT_DIR / "rose.crt"))
+
+        @app.get("/api/away", dependencies=api)
+        async def away_get() -> dict:
+            return await asyncio.to_thread(tailscale.status, PORT)
+
+        @app.post("/api/away", dependencies=api)
+        async def away(req: Request, data: dict = Depends(body)) -> dict:
+            """Reach ROSE from anywhere over the user's own Tailscale network."""
+            if not self._is_local(req):
+                raise HTTPException(403, "Change this on the computer ROSE runs on.")
+            try:
+                state = await asyncio.to_thread(tailscale.enable if data.get("on", True) else tailscale.disable, PORT)
+            except RuntimeError as e:
+                return {"ok": False, "error": str(e)}
+            return {**state, **self._invite(state["url"])} if state["on"] else {"ok": True, **state}
+
+        # Several computers as one
+        @app.get("/api/cluster", dependencies=api)
+        async def cluster_get() -> dict:
+            return await asyncio.to_thread(cluster.status)
+
+        @app.post("/api/cluster", dependencies=api)
+        async def cluster_use(data: dict = Depends(body)) -> dict:
+            try:
+                return {"ok": True, **await asyncio.to_thread(cluster.use, str(data.get("model", "")))}
+            except Exception as e:
+                return {"ok": False, "error": str(e)}
 
         # Conversation
         @app.post("/api/command", dependencies=api)
@@ -364,15 +408,58 @@ class DashboardServer:
                 raise HTTPException(413, "Send at most a minute of speech at a time.")
 
             def work() -> str:
-                import numpy as np
-
                 from core.stt import transcribe
-                audio = np.frombuffer(data[:len(data) // 2 * 2], dtype="<i2").astype(np.float32) / 32768.0
+                audio = _pcm(data)
                 return transcribe(audio, load_api_keys()) if len(audio) else ""
             try:
                 return {"ok": True, "text": await asyncio.to_thread(work)}
             except Exception as e:
                 return {"ok": False, "error": str(e)}
+
+        @app.post("/api/voice/wake", dependencies=api)
+        async def teach_wake(data: dict = Depends(body)) -> dict:
+            """Learn a wake phrase from recordings (base64, 16 kHz int16). The recordings are not kept."""
+            phrase, clips = str(data.get("phrase", "")).strip()[:40], data.get("recordings")
+            if not re.search(r"\w{2}", phrase) or not isinstance(clips, list):
+                raise HTTPException(400, "Give a phrase and some recordings of it.")
+
+            def work() -> dict[str, Any]:
+                import base64
+
+                from core.wake_word import MAX_SAMPLES, teach
+                result = teach(phrase, [_pcm(base64.b64decode(str(c))[:MAX_SPEECH_BYTES]) for c in clips[:MAX_SAMPLES]])
+                update_config({"wake_phrases": [phrase], "wake_word_enabled": True})
+                return result
+            try:
+                r = await asyncio.to_thread(work)
+            except Exception as e:
+                return {"ok": False, "error": str(e)}
+            return {"ok": True, **r, "message": f"Learned \u201c{phrase}\u201d. It recognised {r['recognised']} of {r['recordings']} recordings it had not seen. "
+                    "Restart ROSE to use it."}
+
+        @app.post("/api/voice/sample", dependencies=api)
+        async def voice_sample(req: Request, consent: bool = False, licence: bool = False) -> dict:
+            """Save the recording for a cloned voice (16 kHz int16)."""
+            if not consent or not licence:
+                raise HTTPException(400, "Confirm that the voice is yours or that you have permission, and accept the model's licence.")
+            data = await req.body()
+            if len(data) > MAX_SPEECH_BYTES:
+                raise HTTPException(413, "Record at most a minute.")
+            from core.tts import save_voice_sample
+            try:
+                seconds = await asyncio.to_thread(save_voice_sample, _pcm(data))
+            except ValueError as e:
+                return {"ok": False, "error": str(e)}
+            update_config({"xtts_licence_accepted": True})
+            return {"ok": True, "seconds": round(seconds, 1), "message": "Voice saved. Choose \u201cMy cloned voice\u201d as the speaking voice."}
+
+        @app.delete("/api/voice/sample", dependencies=api)
+        async def voice_delete() -> dict:
+            from core.tts import VOICE_SAMPLE
+            VOICE_SAMPLE.unlink(missing_ok=True)
+            if load_api_keys().get("tts_engine") == "xtts":
+                update_config({"tts_engine": "kokoro"})
+            return {"ok": True}
 
         # Code workspace
         @app.get("/api/workspace", dependencies=api)
@@ -649,12 +736,14 @@ class DashboardServer:
 
         @app.get("/api/settings", dependencies=api)
         async def settings_get() -> dict:
+            from core.tts import VOICE_SAMPLE
             from memory.config_manager import get_mode
             cfg = load_api_keys()
             out = {k: cfg.get(k, default) for k, (_, default) in _SETTINGS.items()}
             return {**out, "mode": get_mode(), "gemini_key_set": bool(cfg.get("gemini_api_key")),
                     "llm_key_set": bool(cfg.get("llm_api_key")),
-                    "remote_on": self._remote is not None, "devices": len(self._devices)}
+                    "wake_phrase": (cfg.get("wake_phrases") or [f"Hey {cfg.get('assistant_name') or 'ROSE'}"])[0],
+                    "voice_sample": VOICE_SAMPLE.exists(), "remote_on": self._remote is not None, "devices": len(self._devices)}
 
         @app.post("/api/settings", dependencies=api)
         async def settings_post(data: dict = Depends(body)) -> dict:
@@ -678,6 +767,10 @@ class DashboardServer:
                 patch[key] = value
             if patch.get("mode") == "gemini" and not (patch.get("gemini_api_key") or load_api_keys().get("gemini_api_key")):
                 raise HTTPException(400, "Gemini mode needs an API key.")
+            if patch.get("tts_engine") == "xtts":
+                from core.tts import VOICE_SAMPLE
+                if not VOICE_SAMPLE.exists():
+                    raise HTTPException(400, "Record the voice to clone first, under Your own voice.")
             update_config(patch)
             restart = {"mode", "tts_engine", "stt_model", "wake_word_enabled", "gemini_api_key", "assistant_name"} & patch.keys()
             return {"ok": True, "restart": bool(restart)}
@@ -733,6 +826,13 @@ class DashboardServer:
 
     # ── Serving ──────────────────────────────────────────────────────────────
 
+    def _invite(self, url: str, fingerprint: str = "") -> dict[str, Any]:
+        """A one-time key as a web link and as a link for the phone app, which also carries the key to trust."""
+        key = self.new_key()
+        app_link = f"rose://pair?url={quote(url, safe='')}&key={key}" + (f"&pin={fingerprint}" if fingerprint else "")
+        return {"ok": True, "url": url, "key": key, "qr": _qr_svg(f"{url}/auto-login#{key}"),
+                "app_link": app_link, "app_qr": _qr_svg(app_link)}
+
     async def enable_remote(self) -> None:
         """Start the encrypted listener for phones on the same network."""
         if self._remote_task and not self._remote_task.done():
@@ -766,7 +866,21 @@ class DashboardServer:
 
     async def serve(self) -> None:
         print(f"[Dashboard] http://localhost:{PORT}")
+        if self._devices and load_api_keys().get("remote_enabled"):
+            try:
+                await self.enable_remote()
+            except RuntimeError as e:
+                print(f"[Dashboard] Phones can't connect: {e}")
         await self._guard(uvicorn.Server(uvicorn.Config(self.app, host="127.0.0.1", port=PORT, log_level="warning")))
+
+
+def _hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _pcm(data: bytes) -> Any:
+    import numpy as np
+    return np.frombuffer(data[:len(data) // 2 * 2], dtype="<i2").astype(np.float32) / 32768.0
 
 
 def _qr_svg(text: str) -> str:

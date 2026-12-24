@@ -124,6 +124,31 @@ These stay as separate files:
 | `memory/model_telemetry.db` | Token counts and speed, without any text |
 | `logs/rose.log` | Errors and events, 3 MB at most, with keys masked. Descriptions and output of steps you approved can appear here. Chat messages are not copied to it |
 
+## Voice, phones and other computers
+
+**The wake phrase** (`core/wake_word.py`). Every 80 ms of microphone sound becomes a list of 96 numbers, using two small speech models that download once. A small network looks at the last two seconds of them. If it hears the phrase, the sentence goes to speech recognition. If not, the sound is dropped. For "Hey Rose", the transcript has to look like the phrase too. Teaching a phrase trains the same kind of network on your recordings against bundled ordinary speech, and keeps only the network.
+
+**The phone** (`dashboard/server.py`, `mobile/android/`).
+
+```mermaid
+sequenceDiagram
+    participant PC as ROSE on your computer
+    participant Phone
+    PC-->>Phone: code with address, one-time key and the computer's key fingerprint
+    Phone->>PC: connect, and check the fingerprint
+    Phone->>PC: one-time key
+    PC-->>Phone: token for this phone
+    Note over PC: keeps only a hash of the token
+    PC-->>Phone: chat and approvals while connected
+```
+
+- A paired phone reconnects after ROSE restarts. **Disconnect all** removes every phone and stops listening on the network.
+- The app has no cloud service behind it. It holds its own connection, which is why Android shows a small permanent notification.
+
+**Away from home** (`core/tailscale.py`). `tailscale serve` passes requests to ROSE on this computer. Requests that arrive this way are never treated as local, so they still need a paired phone. ROSE never uses Tailscale Funnel, which would make it public.
+
+**Several computers** (`core/cluster.py`). ROSE asks exo which computers and models it has, loads the one you pick, then uses it like any OpenAI-style server.
+
 ## Skills and learning
 
 ```mermaid
@@ -156,4 +181,4 @@ flowchart LR
 
 ## What the tests don't cover
 
-`python run_tests.py` uses temporary files and stand-ins for every outside service. It does not test real language models, microphones, speakers, accounts, Windows or macOS.
+`python run_tests.py` uses temporary files and stand-ins for every outside service. It does not test real language models, microphones, speakers, accounts, Tailscale, exo, phones, Windows or macOS.

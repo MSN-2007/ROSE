@@ -39,7 +39,7 @@ from actions.system_monitor import SystemMonitor
 from core.prompting import build_system_prompt
 from core.tool_declarations import TOOL_DECLARATIONS
 from core.tool_dispatcher import ToolDispatcher
-from memory.config_manager import cloud_allowed, get_brief_enabled, get_gemini_key, get_mode, load_api_keys
+from memory.config_manager import cloud_allowed, get_brief_enabled, get_gemini_key, get_mode, load_api_keys, update_config
 from memory.memory_manager import load_memory, pop_last_session, save_session_summary
 
 # Gemini Live model; override with "gemini_live_model" in config/api_keys.json.
@@ -151,6 +151,7 @@ class RoseApp:
             return None
         try:
             asyncio.run_coroutine_threadsafe(self._dashboard.enable_remote(), self._loop).result(timeout=15)
+            update_config({"remote_enabled": True})
         except Exception as e:
             self.ui.write_log(f"ERR: Remote access could not start: {e}")
             return None

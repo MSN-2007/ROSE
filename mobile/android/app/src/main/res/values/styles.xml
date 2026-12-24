@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ground">#0F2A23</color>
+    <color name="raised">#18392F</color>
+    <color name="text">#E4EFE8</color>
+    <color name="quiet">#A3BDB1</color>
+    <color name="rose">#FF7A9C</color>
+    <color name="gold">#EEBB4D</color>
+    <style name="Rose" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorAccent">@color/rose</item>
+        <item name="android:windowBackground">@color/ground</item>
+        <item name="android:textColorPrimary">@color/text</item>
+        <item name="android:statusBarColor">@color/ground</item>
+        <item name="android:navigationBarColor">@color/ground</item>
+    </style>
+</resources>

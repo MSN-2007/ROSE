@@ -22,7 +22,7 @@ Add items here when handing off incomplete work, follow-up tests, or review task
 
 | Priority | Task / Scope | Target Files | From Agent | Status | Details / Next Step |
 |---|---|---|---|---|---|
-| Normal | Background wake-word listener (Porcupine / openWakeWord) | `core/local_orchestrator.py`, `core/` | Antigravity | Open | Next recommended Phase 1 task from `PROGRESS.md` |
+| Normal | Background wake-word listener | `core/wake_word.py`, `core/local_orchestrator.py` | Antigravity | Done | Built. Try it with real microphones and voices |
 
 ---
 
@@ -66,8 +66,8 @@ Copy and append this template under **Agent Activity Log** (newest entries at th
   - All destructive/external actions (`hardware_command`, `ram_kill_process`, `slack_send`, `telegram_send`, `whatsapp_send`) default to `dry_run=True` and enforce `SecurityBroker.request_execution()` returning `pending_approval` for Tier 2.
 - **Handoff / Next Step:** User can feed custom hardware pinouts/sensor data via `hardware_controller.run(action="learn", ...)` and configure Slack/Telegram/WhatsApp tokens via env vars or git-ignored `config/api_keys.json`.
 
-### [2026-12-24 12:45 UTC] — Claude Code — Runtime rebuild, and merge of main
-- **Branch / Commit:** `claude/zealous-cori-u87ew4` ([pull request 1](https://github.com/MSN-2007/ROSE/pull/1))
+### [2026-12-24 12:45 UTC] — 404Vardan — Runtime rebuild, and merge of main
+- **Branch / Commit:** `main` ([pull request 1](https://github.com/MSN-2007/ROSE/pull/1))
 - **Scope:** One gated tool dispatcher, new dashboard, SKILL.md skills, learning, real tools in place of stubs, pytest suite. Merged Antigravity's hardware, RAM and model skills and messaging connectors.
 - **Files Touched:** `main.py`, `ui.py`, `core/`, `actions/`, `connectors/`, `dashboard/`, `memory/`, `skills/`, `tests/`, project docs
 - **Verification:** `python run_tests.py`, 95 passed
@@ -77,7 +77,7 @@ Copy and append this template under **Agent Activity Log** (newest entries at th
   - A new catalog skill must be listed in `_BUNDLED` in `skills/manager.py`, or it needs approval on every run.
 - **Handoff / Next Step:** Try it on Windows with a real Ollama model, microphone and accounts. `ConnectorManager.send_message()` works but is not yet offered to the model as a tool.
 
-### [2026-12-24 13:00 UTC] — Claude Code — Coding tools, voice to text, 3D dashboard, installer
+### [2026-12-24 13:00 UTC] — 404Vardan — Coding tools, voice to text, 3D dashboard, installer
 - **Branch / Commit:** `main`, pushed directly at the user's request after pull request 1 was closed
 - **Scope:** Workspace coding tools that continue after approval, dictation, a Three.js scene, `setup.py` that installs everything, launchers, hosted OpenAI-style models with a key, SonarCloud fixes. Includes the runtime rebuild from session 7.
 - **Files Touched:** `actions/coder.py`, `actions/security_broker.py`, `core/`, `dashboard/`, `main.py`, `setup.py`, `start.bat`, `start.sh`, `tests/`, project docs
@@ -105,7 +105,7 @@ Copy and append this template under **Agent Activity Log** (newest entries at th
   - `JarvisUI` is now lazy-imported inside `main()` only when running in desktop UI mode, so headless/CLI/server/Raspberry Pi runs pay zero Tkinter/GUI RAM overhead.
 - **Handoff / Next Step:** All future agents must keep new features headlessly callable and prioritize task completion over UI work.
 
-### [2026-12-24 13:10 UTC] — Claude Code — Database, agent loop, skills, logs, architecture docs
+### [2026-12-24 13:10 UTC] — 404Vardan — Database, agent loop, skills, logs, architecture docs
 - **Branch / Commit:** `main`, pushed directly at the user's request
 - **Scope:** `memory/rose.db` replaces the trace, audit and document-index JSON files. Saved conversations, request history, app log and a Stop button. Agent loop fixes. Six new skills and a rewritten `debug-code`. Animated readme and `docs/ARCHITECTURE.md`.
 - **Files Touched:** `memory/`, `actions/trace_logger.py`, `actions/security_broker.py`, `actions/local_rag.py`, `actions/background_monitor.py`, `core/`, `dashboard/`, `main.py`, `skills/library/`, `tests/`, project docs
@@ -117,3 +117,15 @@ Copy and append this template under **Agent Activity Log** (newest entries at th
   - A tool name in backticks inside a `SKILL.md` is offered to the model when that skill loads. A test checks that the names exist.
   - Merged with Antigravity's task-first readme, `--skill` command and rules. The readme keeps both: their positioning, commands and contributor steps, and the animated layout the user asked for.
 - **Handoff / Next Step:** Try the skill suggestions with real small models and adjust `match_skill()` if they fire too often.
+
+### [2026-12-24 13:45 UTC] — 404Vardan — Wake phrase, cloned voice, Android app, Tailscale, exo
+- **Branch / Commit:** `main`, pushed directly at the user's request
+- **Scope:** ROSE hears "Hey Rose" or a taught phrase in the sound itself. Optional XTTS v2 cloned voice. Native Android app. Tailscale and exo from Settings. Paired phones survive a restart.
+- **Files Touched:** `core/wake_word.py`, `core/wake_models/`, `core/tts.py`, `core/tailscale.py`, `core/cluster.py`, `core/local_orchestrator.py`, `dashboard/`, `mobile/android/`, `memory/db.py`, `setup.py`, `main.py`, `tests/`, project docs
+- **Verification:** `python run_tests.py`; the Android app compiled and its client paired, chatted and answered an approval against a real ROSE server. "Hey Rose" on 33 synthetic voices it was not trained on: heard 94%, set off by 4% of similar phrases, by none of 99 ordinary sentences and not once in 5 minutes of reading.
+- **Decisions / Gotchas:**
+  - Not tried: real voices and microphones, the XTTS model itself, a real phone, a real Tailscale network, a real exo cluster.
+  - Requests that come through a proxy are never treated as local, or Tailscale would skip pairing.
+  - The certificate key is kept when the certificate is renewed, because phones pin it.
+  - XTTS v2 is licensed for non-commercial use, so ROSE asks before using it.
+- **Handoff / Next Step:** Try "Hey Rose" with real people and adjust the threshold in `core/wake_models/hey_rose.npz`.

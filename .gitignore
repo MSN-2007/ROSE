@@ -39,3 +39,10 @@ skills/docs/
 backups/
 .pytest_cache/
 skills/learned/
+memory/wake/
+memory/voice/
+mobile/android/.gradle/
+mobile/android/**/build/
+mobile/android/local.properties
+*.keystore
+*.jks

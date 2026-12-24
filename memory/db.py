@@ -61,6 +61,8 @@ _MIGRATIONS = [
     CREATE TRIGGER chunks_removed AFTER DELETE ON chunks BEGIN
         INSERT INTO chunks_fts(chunks_fts, rowid, content) VALUES ('delete', old.id, old.content); END;
     """,
+    # Paired phones. Only a hash is kept, so a copy of this file can't be used to sign in.
+    "CREATE TABLE devices (token_hash TEXT PRIMARY KEY, added REAL NOT NULL)",
 ]
 
 # Newest rows kept per table; older ones are removed when ROSE starts.

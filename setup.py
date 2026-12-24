@@ -126,6 +126,15 @@ def speech() -> bool:
     return run(PYTHON, "-c", code)
 
 
+def wake_word() -> bool:
+    return run(PYTHON, "-c", "from core.wake_word import download_models; download_models()")
+
+
+def voice_cloning() -> bool:
+    """Optional: PyTorch and Coqui TTS, for speaking in a cloned voice."""
+    return run(PYTHON, "-m", "pip", "install", "torch", "torchaudio", "coqui-tts[codec]")
+
+
 def check() -> bool:
     """Say what works, without installing anything."""
     ready = PYTHON.exists()
@@ -145,6 +154,7 @@ def main() -> int:
     global PYTHON
     parser = argparse.ArgumentParser(description="Install everything ROSE needs")
     parser.add_argument("--yes", action="store_true", help="accept every step")
+    parser.add_argument("--voice-cloning", action="store_true", help="also install voice cloning, a few gigabytes")
     parser.add_argument("--check", action="store_true", help="only report what is missing")
     args = parser.parse_args()
     if sys.version_info < (3, 11):
@@ -162,10 +172,16 @@ def main() -> int:
     missing = []
     for number, (title, step) in enumerate((
             ("Browser for web tasks", browser), ("Ollama", lambda: install_ollama(args.yes)),
-            ("Language model", lambda: language_model(args.yes)), ("Speech recognition model", speech)), 2):
+            ("Language model", lambda: language_model(args.yes)), ("Speech recognition model", speech), ("Wake phrase models", wake_word)), 2):
         print(f"{number}. {title}")
         if not step():
             missing.append(title)
+    if args.voice_cloning:
+        print("Voice cloning")
+        if voice_cloning():
+            print("   Installed. Record a voice under Settings, Your own voice.")
+        else:
+            missing.append("Voice cloning")
     print("\nEverything is installed." if not missing else f"\nNot finished: {', '.join(missing)}. ROSE still starts without them.")
     print(f"Start ROSE with {'start.bat' if WINDOWS else './start.sh'}")
     return 0

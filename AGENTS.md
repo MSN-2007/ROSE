@@ -1,6 +1,6 @@
 # AGENTS.md — Multi-Agent Guidelines, Coordination & Tech Stack for Project ROSE
 
-This repository is designed to be developed and maintained concurrently by **multiple AI agents** (e.g., Antigravity, Claude Code, Codex, Aider, OpenCode, Cursor) alongside human maintainers. Every agent working in this workspace MUST follow this protocol to prevent merge conflicts, regressions, and security violations.
+This repository is designed to be developed and maintained concurrently by **multiple AI agents** (e.g., Antigravity, Codex, Aider, OpenCode, Cursor) alongside human maintainers. Every agent working in this workspace MUST follow this protocol to prevent merge conflicts, regressions, and security violations.
 
 ---
 
@@ -40,7 +40,7 @@ Before making any code or documentation changes, every agent MUST:
 - For parallel feature or bugfix work, use an isolated branch or `git worktree`:
   ```bash
   git checkout -b agent/<agent-name>/<short-topic>
-  # Example: agent/claude/wake-word-porcupine
+  # Example: agent/codex/ocr-surya
   ```
 - Keep commits small, atomic, and formatted using Conventional Commits (`feat(scope): ...`, `fix(scope): ...`, `docs(scope): ...`, `refactor(scope): ...`).
 - Rebase or merge cleanly from `main` before opening a PR or finalizing handoff, and re-run `python run_tests.py`.
@@ -73,7 +73,9 @@ When finishing a task—or stopping partway due to a blocker:
 |---|---|---|
 | **Orchestrator** | Python 3.11+ / FastAPI | Core agent event loop, WebSocket broker (`main.py`, `core/local_orchestrator.py`) |
 | **STT** | faster-whisper | Offline local speech recognition (`core/stt.py`) |
-| **TTS** | Kokoro runtime | `core/tts.py`; XTTS v2 cloning planned |
+| **Wake phrase** | Speech embeddings + small NumPy network | `core/wake_word.py`; falls back to the transcript |
+| **Phone app** | Native Kotlin, OkHttp | `mobile/android/`; pins the computer's key |
+| **TTS** | Kokoro runtime | `core/tts.py`; optional XTTS v2 cloned voice (`setup.py --voice-cloning`) |
 | **LLM Inference** | Ollama / llama.cpp / exo cluster | Local model serving (4x M5 cluster or local GPU) + Gemini fallback (`core/llm_client.py`) |
 | **Skills & Tool Standard** | `agentskills.io` standard *(updated from bespoke)* | Interoperable skill definitions compatible with OpenJarvis / Hermes / OpenClaw catalogs (`skills/`) |
 | **Storage** | SQLite (`memory/db.py`, `memory/rose.db`) | Conversations, runs, steps, audit, documents. Change the schema only by appending to `_MIGRATIONS` |

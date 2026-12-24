@@ -19,6 +19,8 @@ import core.agent_skills
 import core.learning
 import core.llm_client
 import core.model_telemetry
+import core.tts
+import core.wake_word
 import memory.config_manager
 import memory.db
 import memory.memory_manager
@@ -46,6 +48,8 @@ def isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         (skills.catalog.hardware_controller, "KB_FILE", tmp_path / "hardware_kb.json"),
         (skills.catalog.model_selector, "BENCHMARK_FILE", tmp_path / "benchmarks.json"),
         (actions.local_rag, "_embed", lambda texts: None),
+        (core.wake_word, "WAKE_DIR", tmp_path / "wake"),
+        (core.tts, "VOICE_SAMPLE", tmp_path / "voice" / "sample.wav"),
     ):
         assert hasattr(module, name), f"{module.__name__}.{name} moved; tests would touch real data"
         monkeypatch.setattr(module, name, value)

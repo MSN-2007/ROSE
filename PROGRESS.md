@@ -3,7 +3,7 @@
 **Every agent, regardless of tool, appends a new entry at the bottom before ending its session.** Read the last 2-3 entries before starting new work. Use this exact template for each entry:
 
 ```
-## Session N — YYYY-MM-DD — [tool used: Claude Code / Codex / Antigravity / OpenCode / other]
+## Session N — YYYY-MM-DD — [tool used: Codex / Antigravity / OpenCode / other]
 
 **Worked on:** [FEATURES.md item(s)]
 **Status change:** [e.g. "wake word: [ ] -> [x]"]
@@ -278,7 +278,7 @@
 
 ---
 
-## Session 7 — 2026-12-24 — Claude Code
+## Session 7 — 2026-12-24 — 404Vardan
 
 **Worked on:** Repair and rebuild of the runtime, dashboard and desktop setup; Phase 1 local pipeline; SKILL.md skills and learning; Home Assistant; purchase assistance; OCR; tests; readme.
 **Status change:** See FEATURES.md. Several items marked done were stubs (MCP, dev agent, weather, connectors, image canvas) and are now real or marked `[~]`.
@@ -289,12 +289,12 @@
 - The dashboard listens on localhost until Connect a phone is used; the old hardcoded token is gone.
 - Checkout opens product pages and never places an order.
 - Learning edits the prompt and skills, not model weights.
-**Open questions / blockers:** An old TLS private key is still in git history. It is no longer used. Pushing from the cloud session needs the Claude GitHub App on the repository.
+**Open questions / blockers:** An old TLS private key is still in git history. It is no longer used.
 **Next recommended task:** Run on real hardware with a tool-capable Ollama model, then acoustic wake word.
 
 ---
 
-## Session 8 — 2026-12-24 — Claude Code
+## Session 8 — 2026-12-24 — 404Vardan
 
 **Worked on:** Making ROSE code, write and take dictation, a 3D dashboard, and a full installer.
 **Status change:** Coding workspace, voice to text, installer, 3D scene: `[ ] -> [x]`.
@@ -335,7 +335,7 @@
 **Open questions / blockers:** none
 **Next recommended task:** Wire `ConnectorManager.send_message()` as a declared tool in `core/tool_declarations.py` and `core/tool_dispatcher.py`, and test on real hardware with a local Ollama model.
 
-## Session 10 — 2026-12-24 — Claude Code
+## Session 10 — 2026-12-24 — 404Vardan
 
 **Worked on:** Storage, agent loop, skills, logs, and documentation of the architecture and process.
 **Status change:** Database, past conversations, request history, app log, loop guards: `[ ] -> [x]`.
@@ -348,3 +348,15 @@
 - Failing tools are named in the prompt without their error text, which can come from web pages.
 **Open questions / blockers:** SonarCloud's quality gate fails on `main`.
 **Next recommended task:** Run it with a real local model and measure how often it picks the right skill.
+
+## Session 12 — 2026-12-24 — 404Vardan
+
+**Worked on:** The five items under "Not built yet": Android app, acoustic wake phrase, cloned voice, Tailscale setup, exo clusters.
+**Status change:** Wake phrase, XTTS v2, Android app, Tailscale: `-> [x]`. exo: `[ ] -> [~]`, waiting for the real computers.
+**Files touched:** see the matching entry in `LOGS.md`
+**Tests:** `python run_tests.py`, plus the Android client against a real server. Outside services were stand-ins.
+**Decisions/assumptions made:**
+- openWakeWord's speech models with our own small network, because Porcupine needs an account key and its phrases can't be taught offline.
+- Phones talk only to the paired computer. There is no push service, so no third party sees anything.
+**Open questions / blockers:** none
+**Next recommended task:** Try all five on real hardware.

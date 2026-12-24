@@ -29,7 +29,7 @@ from core.llm_client import call_llm_stream, ensure_ollama_running, get_llm_sett
 from core.agent_skills import load_skill, skill_tools, slugify
 from core.prompting import build_system_prompt, select_tools, tools_named
 from core.tool_dispatcher import ToolDispatcher
-from core.wake_word import WakeGate
+from core.wake_word import WakeGate, open_listener
 
 logger = logging.getLogger(__name__)
 
@@ -159,10 +159,12 @@ class LocalOrchestrator:
         self._turn_lock = asyncio.Lock()
         self._cancel = threading.Event()
         self._loop: asyncio.AbstractEventLoop | None = None
-        self._audio: asyncio.Queue[np.ndarray] = asyncio.Queue()
-        self._mic = UtteranceDetector(self._utterance)
+        self._audio: asyncio.Queue[tuple[np.ndarray, bool]] = asyncio.Queue()
+        self._mic = UtteranceDetector(self._mic_utterance)
         self._phone = UtteranceDetector(self._utterance)
         self._wake = WakeGate(config)
+        self._listener: Any = None     # hears the wake phrase itself, once run() has loaded it
+        self._woken = False
         self._speaker = Speaker(config, self._speaking_changed)
         self._waiting: dict[str, tuple[str, bool]] = {}   # action id -> (run id, carry on afterwards?)
         self._resume = ""   # run that the next system turn continues
@@ -435,15 +437,26 @@ class LocalOrchestrator:
 
     # ── Audio ────────────────────────────────────────────────────────────────
 
-    def _utterance(self, audio: np.ndarray) -> None:
+    def _utterance(self, audio: np.ndarray, woken: bool = False) -> None:
         if self._loop:
-            self._loop.call_soon_threadsafe(self._audio.put_nowait, audio)
+            self._loop.call_soon_threadsafe(self._audio.put_nowait, (audio, woken))
+
+    def _mic_utterance(self, audio: np.ndarray) -> None:
+        woken, self._woken = self._woken, False
+        if self._listener is None or woken or self._wake.is_open:   # other speech is dropped, not transcribed
+            self._utterance(audio, woken)
 
     def _mic_callback(self, indata: np.ndarray, frames: int, time_info: Any, status: Any) -> None:
         if self._speaker.speaking or self.phone_active or (self._ui and self._ui.muted):
             self._mic.reset()
+            self._woken = False
+            if self._listener:
+                self._listener.reset()
             return
-        self._mic.feed(indata[:, 0].copy())
+        sound = indata[:, 0].copy()
+        if self._listener and self._listener.feed(sound):
+            self._woken = True
+        self._mic.feed(sound)
 
     def feed_pcm16(self, data: bytes) -> None:
         """Audio from the phone: 16 kHz mono little-endian int16."""
@@ -465,6 +478,7 @@ class LocalOrchestrator:
         else:
             self._log(f"SYS: No language model at {url}. Instant commands still work. Install Ollama from "
                       f"https://ollama.com, then run: ollama pull {model}")
+        self._listener = await asyncio.to_thread(open_listener, self._config)
         stream = None
         try:
             import sounddevice as sd
@@ -476,13 +490,13 @@ class LocalOrchestrator:
             self._log(f"SYS: No microphone ({str(e).splitlines()[0]}). Type here or use the dashboard.")
         try:
             while True:
-                audio = await self._audio.get()
+                audio, woken = await self._audio.get()
                 try:
                     heard = (await asyncio.to_thread(self._transcribe, audio)).strip()
                 except Exception as e:
                     self._log(f"ERR: Speech recognition failed: {e}")
                     continue
-                command = self._wake.filter(heard) if heard else None
+                command = self._wake.filter(heard, woken) if heard or woken else None
                 if command == "":
                     self._speaker.say("Yes?")
                 elif command:
