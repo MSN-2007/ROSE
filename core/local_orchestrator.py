@@ -1,426 +1,396 @@
 """
-LocalOrchestrator — Fully offline ROSE execution loop.
+core/local_orchestrator.py — ROSE's local engine: Whisper → Ollama → TTS.
 
-Pipeline:
-    Microphone (sounddevice 16 kHz PCM)
-        → VAD-buffered audio accumulation
-        → faster-whisper STT  (core/stt.py :: WhisperSTT)
-        → Ollama / OpenAI-compatible LLM  (core/llm_client.py :: call_llm_stream)
-        → sentence-streaming Kokoro TTS  (core/tts.py :: KokoroTTSEngine)
-
-Tool calls are dispatched through the same callback used by the Gemini path,
-so every existing action (file_controller, computer_settings, web_search, etc.)
-works identically in both modes.
-
-Usage (called from main.py):
-    orch = LocalOrchestrator(config, system_prompt, tool_execute_cb, ui)
-    await orch.run()
+A turn is: instant command if one matches, otherwise the language model with
+tools, for up to MAX_TOOL_ROUNDS rounds. Every tool goes through ToolDispatcher
+and therefore the security broker. Each part is optional: without a microphone,
+speech model or language model ROSE keeps running and says what is missing.
 """
 from __future__ import annotations
 
 import asyncio
 import json
 import queue
+import re
 import threading
 import time
-from pathlib import Path
-from typing import Any, Callable, Awaitable
+from typing import Any, Awaitable, Callable
 
 import numpy as np
-import sounddevice as sd
 
-# ── internal ────────────────────────────────────────────────────────────────
-from core.stt        import WhisperSTT
-from core.tts        import KokoroTTSEngine, EdgeTTSEngine, TTSPlayer
+from core import learning
+from core.fast_intents import match_fast_intent
 from core.llm_client import call_llm_stream, ensure_ollama_running, get_llm_settings
+from core.prompting import build_system_prompt, select_tools
+from core.tool_dispatcher import ToolDispatcher
+from core.wake_word import WakeGate
 
-# ── constants ────────────────────────────────────────────────────────────────
-SAMPLE_RATE  = 16_000
-CHANNELS     = 1
-DTYPE        = "float32"
-CHUNK_FRAMES = 1_024          # ~64 ms per callback
+SAMPLE_RATE = 16_000
+CHUNK_FRAMES = 1_024
+MAX_TOOL_ROUNDS = 6
+MAX_HISTORY = 24
+TOOL_RESULT_CHARS = 6_000
 
-# VAD tuning
-VAD_SILENCE_SEC   = 0.8       # seconds of silence → end of utterance
-VAD_MIN_SPEECH_SEC = 0.3      # discard very short blips
-VAD_ENERGY_THRESH  = 0.002    # RMS threshold for "speech vs silence"
-
-
-def _rms(arr: np.ndarray) -> float:
-    return float(np.sqrt(np.mean(arr ** 2) + 1e-12))
+EventFn = Callable[[dict[str, Any]], Awaitable[None]]
 
 
-def _build_tool_schema() -> list[dict]:
-    """
-    Minimal OpenAI-style tool schema passed to the local LLM.
-    Mirrors the Gemini TOOL_DECLARATIONS from main.py, converted to
-    OpenAI function-calling format (type: function / parameters).
-    """
-    # Import lazily to avoid circular dependency at module load
-    try:
-        from main import TOOL_DECLARATIONS  # type: ignore
-    except Exception:
-        return []
+class UtteranceDetector:
+    """Energy-based end-of-speech detection over 16 kHz mono float32 audio."""
 
-    tools: list[dict] = []
-    for td in TOOL_DECLARATIONS:
-        tools.append({
-            "type": "function",
-            "function": {
-                "name":        td["name"],
-                "description": td.get("description", ""),
-                "parameters":  td.get("parameters", {"type": "object", "properties": {}}),
-            },
-        })
-    return tools
+    SILENCE_SEC, MIN_SPEECH_SEC, MAX_SEC, THRESHOLD = 0.8, 0.3, 30.0, 0.004
+
+    def __init__(self, on_utterance: Callable[[np.ndarray], None]) -> None:
+        self._emit = on_utterance
+        self.reset()
+
+    def reset(self) -> None:
+        self._buf: list[np.ndarray] = []
+        self._speech = self._silence = 0
+
+    def feed(self, chunk: np.ndarray) -> None:
+        if float(np.sqrt(np.mean(chunk ** 2) + 1e-12)) > self.THRESHOLD:
+            self._speech += len(chunk)
+            self._silence = 0
+        elif self._speech:
+            self._silence += len(chunk)
+        else:
+            return
+        self._buf.append(chunk)
+        total = self._speech + self._silence
+        if self._silence >= self.SILENCE_SEC * SAMPLE_RATE or total >= self.MAX_SEC * SAMPLE_RATE:
+            audio, enough = np.concatenate(self._buf), self._speech >= self.MIN_SPEECH_SEC * SAMPLE_RATE
+            self.reset()
+            if enough:
+                self._emit(audio)
+
+
+class Speaker:
+    """Speaks queued sentences one after another on a single thread."""
+
+    def __init__(self, config: dict[str, Any], on_speaking: Callable[[bool], None]) -> None:
+        self._config = config
+        self._on_speaking = on_speaking
+        self._queue: queue.Queue[str] = queue.Queue()
+        self._player: Any = None
+        self.enabled = str(config.get("tts_engine", "kokoro")).lower() != "off"
+        self.speaking = False
+        if self.enabled:
+            threading.Thread(target=self._run, daemon=True).start()
+
+    def say(self, text: str) -> None:
+        clean = re.sub(r"```.*?```|https?://\S+|\[\d+\]|[*_#`>|]", " ", text, flags=re.S).strip()
+        if self.enabled and re.search(r"\w", clean):
+            self._queue.put(clean)
+
+    def stop(self) -> None:
+        with self._queue.mutex:
+            self._queue.queue.clear()
+        if self._player:
+            try:
+                self._player.stop()
+            except Exception:
+                pass
+
+    def _load(self) -> Any:
+        from core.tts import EdgeTTSEngine, TTSPlayer, create_tts_player
+        cfg = {"tts_engine": "kokoro", **self._config}
+        # Edge TTS sends text to Microsoft, so it is only used when chosen.
+        if str(cfg["tts_engine"]).lower() == "kokoro":
+            try:
+                import kokoro  # noqa: F401
+            except Exception:
+                import sys
+                if sys.platform != "win32":
+                    raise RuntimeError("Kokoro is not installed. Run: pip install kokoro, or pick Edge in Settings") from None
+                class _Offline(EdgeTTSEngine):   # Windows has a built-in offline voice
+                    def speak(self, text: str) -> None:
+                        import win32com.client
+                        win32com.client.Dispatch("SAPI.SpVoice").Speak(text)
+                return TTSPlayer(_Offline())
+        return create_tts_player(cfg)
+
+    def _run(self) -> None:
+        while True:
+            text = self._queue.get()
+            if self._player is None:
+                try:
+                    import sounddevice
+                    sounddevice.query_devices(kind="output")   # fail early when there is no speaker
+                    self._player = self._load()
+                except Exception as e:
+                    print(f"[Voice] Speech output is off: {e}")
+                    self.enabled = False
+                    self.stop()
+                    return
+            self.speaking = True
+            self._on_speaking(True)
+            self._player.speak(text)
+            if self._queue.empty():
+                self.speaking = False
+                self._on_speaking(False)
 
 
 class LocalOrchestrator:
-    """
-    Drop-in replacement for the Gemini Live session when mode='local'.
+    def __init__(self, config: dict[str, Any], dispatcher: ToolDispatcher, ui: Any = None,
+                 on_event: EventFn | None = None, on_turn: Callable[[str, str], None] | None = None) -> None:
+        self._config = config
+        self._dispatcher = dispatcher
+        self._ui = ui
+        self._on_event = on_event
+        self._on_turn = on_turn
+        self._name = str(config.get("assistant_name") or "ROSE")
+        self._history: list[dict[str, Any]] = []
+        self._turn_lock = asyncio.Lock()
+        self._cancel = threading.Event()
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._audio: asyncio.Queue[np.ndarray] = asyncio.Queue()
+        self._mic = UtteranceDetector(self._utterance)
+        self._phone = UtteranceDetector(self._utterance)
+        self._wake = WakeGate(config)
+        self._speaker = Speaker(config, self._speaking_changed)
+        self._stt: Any = None
+        self._last_reply = ""
+        self.last_user_activity = time.monotonic()
+        self.phone_active = False
 
-    Parameters
-    ----------
-    config : dict
-        Contents of config/api_keys.json.
-    system_prompt : str
-        The full system prompt from core/prompt.txt.
-    tool_execute_cb : async callable
-        ``async def cb(tool_name: str, args: dict) -> str``
-        Implemented by JarvisLive._execute_tool_local() — same logic
-        as the Gemini dispatcher, minus the FunctionResponse wrapper.
-    ui : JarvisUI | None
-        Reference to the UI for state/log updates.  May be None when
-        running headless.
-    """
+    # ── State ────────────────────────────────────────────────────────────────
 
-    def __init__(
-        self,
-        config:          dict,
-        system_prompt:   str,
-        tool_execute_cb: Callable[[str, dict], Awaitable[str]],
-        ui=None,
-    ) -> None:
-        self._config       = config
-        self._system_prompt = system_prompt
-        self._tool_cb      = tool_execute_cb
-        self._ui           = ui
+    def _state(self, state: str) -> None:
+        if self._ui:
+            self._ui.set_state(state)
 
-        # conversation history (system prompt injected fresh each call)
-        self._history: list[dict] = []
+    def _speaking_changed(self, speaking: bool) -> None:
+        self._state("SPEAKING" if speaking else "LISTENING")
+        if not speaking:
+            self._wake.keep_open()
 
-        # audio capture state
-        self._audio_buf: list[np.ndarray] = []
-        self._silence_frames = 0
-        self._speech_frames  = 0
-        self._utterance_ready = asyncio.Event()
-        self._pending_audio: np.ndarray | None = None
-        self._muted = False
+    @property
+    def is_busy(self) -> bool:
+        return self._turn_lock.locked() or self._speaker.speaking
 
-        # TTS player (blocking, runs in its own thread)
-        self._tts_player = self._build_tts_player()
-        self._tts_thread: threading.Thread | None = None
-        self._speaking    = False
+    def interrupt(self) -> None:
+        self._cancel.set()
+        self._speaker.stop()
 
-        # STT
-        stt_model = config.get("stt_model", "base")
-        print(f"[LOCAL] Loading STT (whisper/{stt_model})…")
-        self._stt = WhisperSTT(model_name=stt_model)
+    async def _event(self, event: dict[str, Any]) -> None:
+        if self._on_event:
+            await self._on_event(event)
 
-        # Tool schema
-        self._tools = _build_tool_schema()
+    # ── Turns ────────────────────────────────────────────────────────────────
 
-        print("[LOCAL] LocalOrchestrator ready.")
-
-    # ── TTS factory ─────────────────────────────────────────────────────────
-
-    def _build_tts_player(self) -> TTSPlayer:
-        engine_name = self._config.get("tts_engine", "kokoro").lower()
-        if engine_name == "kokoro":
+    async def handle_text(self, text: str, *, source: str = "user", speak: bool = True) -> str:
+        """Run one turn. `source` is user, schedule or system; only user turns are learned from."""
+        text = text.strip()
+        if not text:
+            return ""
+        self._loop = asyncio.get_running_loop()
+        async with self._turn_lock:
+            self._cancel.clear()
+            if source == "user":
+                self.last_user_activity = time.monotonic()
+                if self._ui:
+                    self._ui.write_log(f"You: {text}")
+            self._state("THINKING")
+            await self._event({"type": "thinking", "on": True})
+            previous, steps = self._last_reply, []
             try:
-                voice  = self._config.get("tts_voice", "af_heart")
-                speed  = float(self._config.get("tts_speed", 1.0))
-                engine = KokoroTTSEngine(voice=voice, speed=speed)
-                return TTSPlayer(engine)
+                reply = await asyncio.to_thread(self._turn, text, source, speak, steps)
             except Exception as e:
-                print(f"[LOCAL] Kokoro not available ({e}) — falling back to EdgeTTS.")
-        
-        voice = self._config.get("tts_voice", "en-GB-SoniaNeural")
-        if voice == "af_heart":
-            voice = "en-GB-SoniaNeural"
-        engine = EdgeTTSEngine(voice=voice)
-        return TTSPlayer(engine)
+                reply = f"Something went wrong: {e}"
+                if speak:
+                    self._speaker.say("Something went wrong.")
+            self._last_reply = reply
+            if self._ui and reply:
+                self._ui.write_log(f"{self._name}: {reply}")
+            await self._event({"type": "thinking", "on": False})
+            if reply:
+                await self._event({"type": "log", "speaker": "rose", "text": reply, "source": source})
+            if not self._speaker.speaking:
+                self._state("LISTENING")
+        if self._on_turn and source == "user":
+            self._on_turn(text, reply)
+        if source == "user":
+            threading.Thread(target=self._learn, args=(text, previous, steps), daemon=True).start()
+        return reply
 
-    # ── UI helpers ───────────────────────────────────────────────────────────
+    def _emit(self, event: dict[str, Any]) -> None:
+        if self._loop and self._on_event:
+            asyncio.run_coroutine_threadsafe(self._on_event(event), self._loop)
 
-    def _set_state(self, state: str) -> None:
-        if self._ui:
+    def _learn(self, text: str, previous: str, steps: list[dict[str, Any]]) -> None:
+        if not any(s["name"] in ("learn_lesson", "save_memory") for s in steps):
+            lesson = learning.learn_from_message(text, previous)
+            if lesson:
+                self._emit({"type": "learned", "text": lesson["text"]})
+        learning.propose_skill(text, steps)
+
+    def _turn(self, text: str, source: str, speak: bool, steps: list[dict[str, Any]]) -> str:
+        """Blocking part of a turn; runs in a worker thread."""
+        if source == "user" and (intent := match_fast_intent(text)):
+            tool, args, reply = intent
+            if tool:
+                result = self._run_tool(tool, args, steps)
+                if not reply or self._dispatcher.last_status != "ok":
+                    reply = result
+            self._remember({"role": "user", "content": text}, {"role": "assistant", "content": reply})
+            if speak:
+                self._speaker.say(reply)
+            return reply
+
+        recent = [m["content"] for m in self._history[-4:] if m["role"] == "user"]
+        tools: list | None = select_tools(text, recent)
+        new: list[dict[str, Any]] = [{"role": "user", "content": text}]
+        system = {"role": "system", "content": build_system_prompt()}
+        spoken = ""
+        for round_no in range(MAX_TOOL_ROUNDS + 1):
+            if round_no == MAX_TOOL_ROUNDS:
+                tools = None   # force a final answer
+            messages = [system, *self._history, *new]
             try:
-                self._ui.set_state(state)
-            except Exception:
-                pass
-
-    def _log(self, msg: str) -> None:
-        if self._ui:
-            try:
-                self._ui.write_log(msg)
-            except Exception:
-                pass
-        print(f"[LOCAL] {msg}")
-
-    # ── Audio capture ────────────────────────────────────────────────────────
-
-    def _audio_callback(
-        self,
-        indata: np.ndarray,
-        frames: int,
-        time_info: Any,
-        status: Any,
-    ) -> None:
-        """sounddevice InputStream callback — runs in a C thread, must be fast."""
-        if self._muted or self._speaking:
-            return
-
-        chunk = indata[:, 0].copy()   # mono float32
-        energy = _rms(chunk)
-
-        if energy > VAD_ENERGY_THRESH:
-            self._audio_buf.append(chunk)
-            self._speech_frames  += frames
-            self._silence_frames  = 0
-        elif self._speech_frames > 0:
-            # Collect trailing silence
-            self._audio_buf.append(chunk)
-            self._silence_frames += frames
-            silence_sec = self._silence_frames / SAMPLE_RATE
-            if silence_sec >= VAD_SILENCE_SEC:
-                # End of utterance detected — hand off to async loop
-                speech_sec = self._speech_frames / SAMPLE_RATE
-                if speech_sec >= VAD_MIN_SPEECH_SEC and not self._utterance_ready.is_set():
-                    self._pending_audio  = np.concatenate(self._audio_buf)
-                    # Signal the async event from the C thread safely
+                content, calls, said = self._stream(messages, tools, speak)
+            except RuntimeError as e:
+                if tools and "does not support tools" in str(e):
+                    tools = None
+                    content, calls, said = self._stream(messages, None, speak)
+                else:
+                    raise
+            spoken += said
+            if self._cancel.is_set():
+                self._remember(*new, {"role": "assistant", "content": (content or "") + " [interrupted]"})
+                return content or "Stopped."
+            if not calls:
+                self._remember(*new, {"role": "assistant", "content": content})
+                return content or "Done."
+            new.append({"role": "assistant", "content": content, "tool_calls": calls})
+            for call in calls:
+                fn = call.get("function", {})
+                args = fn.get("arguments") or {}
+                if isinstance(args, str):
                     try:
-                        self._loop.call_soon_threadsafe(self._utterance_ready.set)
-                    except Exception:
-                        pass
-                self._audio_buf      = []
-                self._speech_frames  = 0
-                self._silence_frames = 0
+                        args = json.loads(args)
+                    except json.JSONDecodeError:
+                        args = {}
+                name = str(fn.get("name", ""))
+                result = self._run_tool(name, args, steps)
+                reply_msg = {"role": "tool", "tool_name": name, "content": result[:TOOL_RESULT_CHARS]}
+                if call.get("id"):
+                    reply_msg["tool_call_id"] = call["id"]
+                new.append(reply_msg)
+        return "I stopped after several steps without finishing."
 
-    # ── TTS playback ─────────────────────────────────────────────────────────
+    def _stream(self, messages: list, tools: list | None, speak: bool) -> tuple[str, list, str]:
+        content, calls, said = "", [], ""
+        from core.llm_client import get_llm_provider
+        if get_llm_provider() == "openai":   # that API wants arguments as a JSON string
+            messages = [
+                {**m, "tool_calls": [{"type": "function", "id": c.get("id", ""), "function": {
+                    "name": c["function"]["name"], "arguments": json.dumps(c["function"].get("arguments") or {})
+                    if not isinstance(c["function"].get("arguments"), str) else c["function"]["arguments"]}}
+                    for c in m["tool_calls"]]} if m.get("tool_calls") else m for m in messages]
+        for event in call_llm_stream(messages, tools):
+            if self._cancel.is_set():
+                break
+            if event["type"] == "sentence":
+                said += event["text"] + " "
+                self._emit({"type": "delta", "text": event["text"]})
+                if speak:
+                    self._speaker.say(event["text"])
+            elif event["type"] == "done":
+                content, calls = event["content"], event["tool_calls"]
+        return re.sub(r"<think>.*?</think>", "", content or said, flags=re.S).strip(), calls, said
 
-    def _speak_text(self, text: str) -> None:
-        """Enqueue a sentence to the TTS player thread (non-blocking)."""
-        if not text.strip():
+    def _run_tool(self, name: str, args: dict[str, Any], steps: list[dict[str, Any]]) -> str:
+        self._emit({"type": "tool", "name": name, "status": "running"})
+        result = self._dispatcher.run(name, args)
+        status = self._dispatcher.last_status
+        steps.append({"name": name, "args": sorted(args), "ok": status == "ok"})
+        self._emit({"type": "tool", "name": name, "status": status})
+        if self._ui:
+            self._ui.write_log(f"SYS: {name}: {status}")
+        return result
+
+    def _remember(self, *messages: dict[str, Any]) -> None:
+        self._history += messages
+        while len(self._history) > MAX_HISTORY or (self._history and self._history[0]["role"] != "user"):
+            self._history.pop(0)   # always start on a user message, never on a stray tool result
+
+    def note(self, text: str) -> None:
+        """Tell the model about something that happened outside a turn, such as an approved action."""
+        self._remember({"role": "user", "content": f"[System note, not from the user] {text}"},
+                       {"role": "assistant", "content": "Noted."})
+
+    def reset(self) -> None:
+        self._history.clear()
+        self._last_reply = ""
+
+    def announce(self, text: str) -> None:
+        self._speaker.say(text)
+
+    # ── Audio ────────────────────────────────────────────────────────────────
+
+    def _utterance(self, audio: np.ndarray) -> None:
+        if self._loop:
+            self._loop.call_soon_threadsafe(self._audio.put_nowait, audio)
+
+    def _mic_callback(self, indata: np.ndarray, frames: int, time_info: Any, status: Any) -> None:
+        if self._speaker.speaking or self.phone_active or (self._ui and self._ui.muted):
+            self._mic.reset()
             return
+        self._mic.feed(indata[:, 0].copy())
 
-        def _play():
-            self._speaking = True
-            self._set_state("SPEAKING")
-            self._tts_player.speak(
-                text,
-                on_done=lambda: (
-                    setattr(self, "_speaking", False),
-                    self._set_state("LISTENING"),
-                ),
-            )
+    def feed_pcm16(self, data: bytes) -> None:
+        """Audio from the phone: 16 kHz mono little-endian int16."""
+        if not self._speaker.speaking:
+            usable = data[:len(data) // 2 * 2]
+            self._phone.feed(np.frombuffer(usable, dtype="<i2").astype(np.float32) / 32768.0)
 
-        # Each sentence gets its own daemon thread so they queue naturally
-        t = threading.Thread(target=_play, daemon=True)
-        t.start()
-
-    # ── Core turn loop ───────────────────────────────────────────────────────
-
-    async def _handle_turn(self, transcript: str) -> None:
-        """
-        One full user-turn: transcript → Local Model Adapter → Tool Execution → TTS + Telemetry.
-        """
-        transcript = transcript.strip()
-        if not transcript:
-            return
-
-        self._log(f"[STT] {transcript}")
-        self._set_state("THINKING")
-
-        url, model = get_llm_settings()
-        t0 = time.time()
-
-        system_prompt = """You are ROSE, an AI desktop assistant.
-Convert the user request into a structured JSON action if a computer action is needed, otherwise answer naturally.
-You MUST output ONLY valid JSON matching this schema:
-{
-  "action": "create_folder" | "open_folder" | "open_app" | "navigate_website" | "set_volume" | "system_status" | "none",
-  "parameters": { ... },
-  "reply": "verbal confirmation to speak to the user"
-}
-Examples:
-User: "Create folder called KK"
-Response: {"action": "create_folder", "parameters": {"path": "KK"}, "reply": "Creating folder KK for you."}
-
-User: "Open Brave"
-Response: {"action": "open_app", "parameters": {"app_name": "Brave"}, "reply": "Opening Brave."}
-
-User: "Open YouTube from Brave" / "Open YouTube in Brave"
-Response: {"action": "navigate_website", "parameters": {"browser": "Brave", "url": "https://youtube.com"}, "reply": "Opening YouTube in Brave."}
-
-User: "Set volume to 50%"
-Response: {"action": "set_volume", "parameters": {"level": 50}, "reply": "Setting volume to 50%."}
-
-User: "Can you hear me?"
-Response: {"action": "none", "parameters": {}, "reply": "Yes, I hear you clearly. What can I do for you?"}
-"""
-
-        action_name = "none"
-        params = {}
-        reply_text = ""
-        in_tokens = len(transcript.split()) * 4 + 300
-        out_tokens = 50
-
-        try:
-            import requests
-            resp = await asyncio.to_thread(
-                requests.post,
-                f"{url}/api/generate",
-                json={
-                    "model": model,
-                    "prompt": f"User: {transcript}",
-                    "system": system_prompt,
-                    "format": "json",
-                    "stream": False,
-                },
-                timeout=30,
-            )
-            dt = time.time() - t0
-            raw = resp.json().get("response", "{}")
-            parsed = json.loads(raw)
-            action_name = parsed.get("action", "none")
-            params = parsed.get("parameters", {})
-            reply_text = parsed.get("reply", "")
-            out_tokens = len(raw.split()) * 4
-
-        except Exception as e:
-            dt = time.time() - t0
-            self._log(f"ERR LLM Adapter: {e}")
-            reply_text = "I ran into an issue connecting to the local model."
-
-        # ── Execute Tool if Action was Detected ──────────────────────────────
-        tool_result = None
-        if action_name and action_name != "none":
-            self._log(f"[INTENT] action={action_name} params={params}")
-            try:
-                if action_name in ("create_folder", "open_folder"):
-                    p = params.get("path") or params.get("folder") or "new_folder"
-                    act = "create_folder" if action_name == "create_folder" else "open_folder"
-                    tool_result = await self._tool_cb("file_controller", {"action": act, "path": p})
-
-                elif action_name == "open_app":
-                    app_n = params.get("app_name") or params.get("name") or "Brave"
-                    tool_result = await self._tool_cb("open_app", {"name": app_n})
-
-                elif action_name == "navigate_website":
-                    browser = params.get("browser", "Brave")
-                    site_url = params.get("url", "https://youtube.com")
-                    # Open browser if needed and launch URL
-                    tool_result = await self._tool_cb("open_app", {"name": browser})
-                    import webbrowser
-                    webbrowser.open(site_url)
-                    tool_result = f"Opened {site_url} in {browser}"
-
-                elif action_name == "set_volume":
-                    lvl = params.get("level", 50)
-                    tool_result = await self._tool_cb("set_volume", {"level": int(lvl)})
-
-                elif action_name == "system_status":
-                    tool_result = await self._tool_cb("system_status", {})
-
-                if tool_result:
-                    self._log(f"[RESULT] {tool_result}")
-
-            except Exception as exc:
-                self._log(f"ERR Tool execution: {exc}")
-
-        # ── Record Real-Time Model Telemetry ─────────────────────────────────
-        try:
-            from core.model_telemetry import ModelTelemetryManager
-            ModelTelemetryManager().record_request(
-                provider="Ollama",
-                model=model,
-                route="LOCAL DEFAULT",
-                routing_reason="Local offline execution",
-                input_tokens=in_tokens,
-                output_tokens=out_tokens,
-                latency_s=dt,
-                success=True,
-            )
-        except Exception:
-            pass
-
-        # ── Speak & Display Result ───────────────────────────────────────────
-        if not reply_text:
-            reply_text = f"Action {action_name} executed." if tool_result else "Ready."
-
-        self._log(f"[ROSE] {reply_text}")
-        self._speak_text(reply_text)
-        self._set_state("LISTENING")
+    def _transcribe(self, audio: np.ndarray) -> str:
+        if self._stt is None:
+            from core.stt import WhisperSTT
+            self._stt = WhisperSTT(self._config.get("stt_model", "base"), self._config.get("stt_language"))
+        return self._stt.transcribe(audio)
 
     async def run(self) -> None:
-        """
-        Start the local orchestrator.  Runs until cancelled.
-
-        Internally:
-        1. Verifies Ollama is reachable (auto-starts if needed).
-        2. Opens the microphone stream.
-        3. Waits for VAD-detected utterances and processes each one.
-        """
-        self._loop = asyncio.get_event_loop()
-
-        # 1. Verify Ollama
-        url, model = get_llm_settings()
-        self._log(f"Checking Ollama at {url} (model: {model})…")
-        if not ensure_ollama_running():
-            self._log("ERR: Cannot reach Ollama. Install from https://ollama.com and run: ollama serve")
-            self._speak_text(
-                "I cannot connect to the local model. "
-                "Please make sure Ollama is installed and running, then restart."
-            )
-            return
-
-        self._log("Local mode active — Whisper + Ollama + Kokoro.")
-        self._set_state("LISTENING")
-        self._speak_text("Local mode active. I am listening.")
-
-        # 2. Open microphone
-        with sd.InputStream(
-            samplerate=SAMPLE_RATE,
-            channels=CHANNELS,
-            dtype=DTYPE,
-            blocksize=CHUNK_FRAMES,
-            callback=self._audio_callback,
-        ):
+        """Listen until cancelled. Text turns keep working whatever is missing here."""
+        self._loop = asyncio.get_running_loop()
+        self._state("LISTENING")
+        url, model = await asyncio.to_thread(get_llm_settings)
+        if await asyncio.to_thread(ensure_ollama_running):
+            self._log(f"SYS: Local model ready ({model}).")
+        else:
+            self._log(f"SYS: No language model at {url}. Instant commands still work. Install Ollama from "
+                      f"https://ollama.com, then run: ollama pull {model}")
+        stream = None
+        try:
+            import sounddevice as sd
+            stream = sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype="float32",
+                                    blocksize=CHUNK_FRAMES, callback=self._mic_callback)
+            stream.start()
+            self._log("SYS: Microphone on.")
+        except Exception as e:
+            self._log(f"SYS: No microphone ({str(e).splitlines()[0]}). Type here or use the dashboard.")
+        try:
             while True:
-                # 3. Wait for a completed utterance
-                await self._utterance_ready.wait()
-                self._utterance_ready.clear()
-
-                audio = self._pending_audio
-                self._pending_audio = None
-                if audio is None or audio.size == 0:
-                    continue
-
-                # 4. Transcribe
-                self._set_state("THINKING")
+                audio = await self._audio.get()
                 try:
-                    transcript = await asyncio.to_thread(self._stt.transcribe, audio)
+                    heard = (await asyncio.to_thread(self._transcribe, audio)).strip()
                 except Exception as e:
-                    self._log(f"ERR STT: {e}")
-                    self._set_state("LISTENING")
+                    self._log(f"ERR: Speech recognition failed: {e}")
                     continue
+                command = self._wake.filter(heard) if heard else None
+                if command == "":
+                    self._speaker.say("Yes?")
+                elif command:
+                    await self._event({"type": "log", "speaker": "user", "text": command, "source": "voice"})
+                    await self.on_voice(command)
+        finally:
+            if stream:
+                stream.close()
 
-                transcript = transcript.strip()
-                if not transcript:
-                    self._set_state("LISTENING")
-                    continue
+    async def on_voice(self, command: str) -> None:
+        """Replaced by the app so spoken approvals are handled before the model sees them."""
+        await self.handle_text(command)
 
-                # 5. Process the turn
-                await self._handle_turn(transcript)
-                self._set_state("LISTENING")
+    def _log(self, text: str) -> None:
+        if self._ui:
+            self._ui.write_log(text)

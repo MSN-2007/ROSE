@@ -1,129 +1,244 @@
 """
-connectors/connector_manager.py — ROSE Data Source Connector Manager
+connectors/connector_manager.py — personal data sources (Tier 0, read-only).
 
-Manages configuration and connection status for personal data sources
-such as Gmail, Google Calendar, Notion, RSS, Slack, and Obsidian.
+Each connector reads with credentials the user entered. Credentials live in
+config/api_keys.json (git-ignored) and are never returned by list_connectors().
+Nothing here sends, edits or deletes anything on a remote service.
 """
-
 from __future__ import annotations
 
-import json
+import email
+import email.header
+import imaplib
+import re
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
+
+import requests
+
+from memory.config_manager import load_api_keys, update_config
+
 from .rss_connector import fetch_rss
 
-BASE_DIR = Path(__file__).resolve().parent.parent
-CONFIG_FILE = BASE_DIR / "config" / "api_keys.json"
+_TIMEOUT = 15
+
+
+def _field(key: str, label: str, secret: bool = False, required: bool = True, hint: str = "") -> dict[str, Any]:
+    return {"key": key, "label": label, "secret": secret, "required": required, "hint": hint}
+
+
+def _header(raw: str | None) -> str:
+    try:
+        return str(email.header.make_header(email.header.decode_header(raw or "")))
+    except Exception:
+        return raw or ""
+
+
+def _fetch_gmail(cfg: dict[str, Any], limit: int) -> list[dict[str, Any]]:
+    """Unread mail headers. The mailbox is opened read-only, so nothing is marked as read."""
+    box = imaplib.IMAP4_SSL(cfg.get("host") or "imap.gmail.com", timeout=_TIMEOUT)
+    try:
+        box.login(cfg["address"], cfg["app_password"].replace(" ", ""))
+        box.select("INBOX", readonly=True)
+        _, found = box.search(None, "UNSEEN")
+        items = []
+        for num in reversed(found[0].split()[-limit:]):
+            _, data = box.fetch(num, "(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])")
+            msg = email.message_from_bytes(data[0][1])
+            items.append({"title": _header(msg["Subject"]) or "(no subject)",
+                          "summary": f"From {_header(msg['From'])}", "published": msg["Date"] or ""})
+        return items
+    finally:
+        try:
+            box.logout()
+        except Exception:
+            pass
+
+
+def _fetch_calendar(cfg: dict[str, Any], limit: int) -> list[dict[str, Any]]:
+    import icalendar
+    import recurring_ical_events
+
+    url = re.sub(r"^webcal://", "https://", cfg["ics_url"].strip())
+    if not url.startswith("https://"):
+        raise ValueError("the calendar address must start with https:// or webcal://")
+    resp = requests.get(url, timeout=_TIMEOUT)
+    resp.raise_for_status()
+    now = datetime.now().astimezone()
+    events = recurring_ical_events.of(icalendar.Calendar.from_ical(resp.text)).between(now, now + timedelta(days=7))
+
+    def start(ev: Any) -> datetime:
+        dt = ev["DTSTART"].dt
+        if not isinstance(dt, datetime):
+            dt = datetime(dt.year, dt.month, dt.day)
+        return dt.astimezone()
+
+    return [{"title": str(ev.get("SUMMARY", "Untitled event")), "published": start(ev).strftime("%a %d %b, %H:%M"),
+             "summary": str(ev.get("LOCATION", "")), "start": start(ev).isoformat()}
+            for ev in sorted(events, key=start)[:limit]]
+
+
+def _fetch_notion(cfg: dict[str, Any], limit: int) -> list[dict[str, Any]]:
+    resp = requests.post(
+        "https://api.notion.com/v1/search", timeout=_TIMEOUT,
+        headers={"Authorization": f"Bearer {cfg['api_key']}", "Notion-Version": "2022-06-28"},
+        json={"page_size": limit, "sort": {"direction": "descending", "timestamp": "last_edited_time"}})
+    resp.raise_for_status()
+    items = []
+    for page in resp.json().get("results", []):
+        parts = page.get("title") or next(
+            (p["title"] for p in page.get("properties", {}).values() if p.get("type") == "title"), [])
+        items.append({"title": "".join(t.get("plain_text", "") for t in parts) or "Untitled",
+                      "link": page.get("url", ""), "published": page.get("last_edited_time", ""), "summary": ""})
+    return items
+
+
+def _fetch_slack(cfg: dict[str, Any], limit: int) -> list[dict[str, Any]]:
+    resp = requests.get("https://slack.com/api/conversations.history", timeout=_TIMEOUT,
+                        headers={"Authorization": f"Bearer {cfg['token']}"},
+                        params={"channel": cfg["channel"], "limit": limit})
+    data = resp.json()
+    if not data.get("ok"):
+        raise RuntimeError(f"Slack said: {data.get('error', 'unknown error')}")
+    return [{"title": m.get("text", "")[:200], "summary": m.get("user", ""),
+             "published": datetime.fromtimestamp(float(m["ts"]), timezone.utc).astimezone().strftime("%d %b %H:%M")}
+            for m in data.get("messages", [])]
+
+
+def _fetch_rss(cfg: dict[str, Any], limit: int) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    urls = [u for u in re.split(r"[\s,]+", cfg.get("url") or "") if u] or ["https://news.ycombinator.com/rss"]
+    for url in urls:
+        items += fetch_rss(url, max_items=limit)
+    if items and all("error" in i for i in items):
+        raise RuntimeError(items[0]["error"])
+    return [i for i in items if "error" not in i]
+
+
+def _fetch_obsidian(cfg: dict[str, Any], limit: int) -> list[dict[str, Any]]:
+    from connectors.obsidian_connector import get_obsidian_connector
+    return [{"title": n["title"], "summary": n["path"], "published": n["modified"]}
+            for n in get_obsidian_connector().list_notes(max_results=limit)]
+
+
+def _fetch_home(cfg: dict[str, Any], limit: int) -> list[dict[str, Any]]:
+    from actions.smart_home import list_entities
+    return [{"title": e["name"], "summary": e["state"], "published": e["entity"]} for e in list_entities()[:limit]]
 
 
 class ConnectorManager:
-    CONNECTORS = [
-        {
-            "id": "rss",
-            "name": "RSS Feeds",
-            "category": "News & Web",
-            "description": "Real-time news digestion and topic tracking via RSS/Atom feeds",
-            "auth_type": "url",
-            "icon": "rss",
-        },
-        {
-            "id": "gmail",
-            "name": "Gmail",
-            "category": "Email & Messages",
-            "description": "Read unread emails and synthesize morning briefings",
-            "auth_type": "oauth2",
-            "icon": "mail",
-        },
-        {
-            "id": "gcalendar",
-            "name": "Google Calendar",
-            "category": "Productivity",
-            "description": "Check upcoming events, meetings, and daily agenda",
-            "auth_type": "oauth2",
-            "icon": "calendar",
-        },
-        {
-            "id": "notion",
-            "name": "Notion",
-            "category": "Notes & Knowledge",
-            "description": "Sync personal notes, databases, and project tasks",
-            "auth_type": "api_key",
-            "icon": "book-open",
-        },
-        {
-            "id": "slack",
-            "name": "Slack",
-            "category": "Chat & Teams",
-            "description": "Monitor workspace channels and draft contextual replies",
-            "auth_type": "token",
-            "icon": "message-square",
-        },
-        {
-            "id": "obsidian",
-            "name": "Obsidian Vault",
-            "category": "Local Knowledge",
-            "description": "Digest web research and voice notes directly into Markdown vault",
-            "auth_type": "path",
-            "icon": "folder",
-        },
+    CONNECTORS: list[dict[str, Any]] = [
+        {"id": "rss", "name": "RSS feeds", "category": "News", "description": "Headlines from feeds you choose.",
+         "fields": [_field("url", "Feed addresses", hint="One or more, separated by spaces", required=False)]},
+        {"id": "gmail", "name": "Gmail", "category": "Email",
+         "description": "Unread subjects and senders. Reads only, and never marks mail as read.",
+         "fields": [_field("address", "Email address"),
+                    _field("app_password", "App password", True,
+                           hint="Create one at myaccount.google.com/apppasswords. Your normal password won't work.")]},
+        {"id": "gcalendar", "name": "Calendar", "category": "Planning",
+         "description": "The next seven days from Google, Outlook or Apple Calendar.",
+         "fields": [_field("ics_url", "Private iCal address", True,
+                           hint="Google Calendar: Settings, your calendar, Secret address in iCal format")]},
+        {"id": "notion", "name": "Notion", "category": "Notes", "description": "Your recently edited pages.",
+         "fields": [_field("api_key", "Integration secret", True,
+                           hint="From notion.so/my-integrations. Share pages with the integration.")]},
+        {"id": "slack", "name": "Slack", "category": "Chat", "description": "Recent messages from one channel.",
+         "fields": [_field("token", "Bot token", True, hint="Needs the channels:history scope"),
+                    _field("channel", "Channel ID")]},
+        {"id": "obsidian", "name": "Obsidian", "category": "Notes",
+         "description": "Search and write notes in your local vault.",
+         "fields": [_field("vault_path", "Vault folder", hint="Full path on this computer")]},
+        {"id": "home_assistant", "name": "Home Assistant", "category": "Smart home",
+         "description": "See and control lights, switches, scenes and locks.",
+         "fields": [_field("url", "Address", hint="For example http://homeassistant.local:8123"),
+                    _field("token", "Long-lived access token", True, hint="From your Home Assistant profile page")]},
     ]
+    _FETCHERS: dict[str, Callable[[dict[str, Any], int], list[dict[str, Any]]]] = {
+        "rss": _fetch_rss, "gmail": _fetch_gmail, "gcalendar": _fetch_calendar, "notion": _fetch_notion,
+        "slack": _fetch_slack, "obsidian": _fetch_obsidian, "home_assistant": _fetch_home,
+    }
 
-    def __init__(self) -> None:
-        pass
+    @classmethod
+    def _spec(cls, connector_id: str) -> dict[str, Any] | None:
+        return next((c for c in cls.CONNECTORS if c["id"] == connector_id), None)
 
-    def _load_config(self) -> dict[str, Any]:
-        if not CONFIG_FILE.exists():
-            return {}
-        try:
-            return json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
-        except Exception:
-            return {}
+    @staticmethod
+    def _saved() -> dict[str, dict[str, Any]]:
+        saved = load_api_keys().get("connectors", {})
+        return saved if isinstance(saved, dict) else {}
 
-    def _save_config(self, cfg: dict[str, Any]) -> None:
-        CONFIG_FILE.write_text(json.dumps(cfg, indent=4, ensure_ascii=False), encoding="utf-8")
+    def get_settings(self, connector_id: str) -> dict[str, Any]:
+        """Raw settings, for use inside ROSE only. Never send these to a client."""
+        return dict(self._saved().get(connector_id, {}))
+
+    def is_connected(self, connector_id: str) -> bool:
+        cfg = self._saved().get(connector_id)
+        return bool(cfg and cfg.get("enabled", True))
 
     def list_connectors(self) -> list[dict[str, Any]]:
-        cfg = self._load_config()
-        active_connectors = cfg.get("connectors", {})
-
-        result = []
-        for conn in self.CONNECTORS:
-            c_id = conn["id"]
-            is_connected = c_id in active_connectors and bool(active_connectors[c_id].get("enabled", True))
-            result.append({
-                **conn,
-                "connected": is_connected,
-                "config": active_connectors.get(c_id, {}),
-            })
-        return result
+        saved = self._saved()
+        out = []
+        for spec in self.CONNECTORS:
+            cfg = saved.get(spec["id"], {})
+            shown = {f["key"]: ("••••••" if f["secret"] else cfg[f["key"]])
+                     for f in spec["fields"] if cfg.get(f["key"])}
+            out.append({**spec, "connected": self.is_connected(spec["id"]), "config": shown})
+        return out
 
     def configure_connector(self, connector_id: str, settings: dict[str, Any]) -> dict[str, Any]:
-        cfg = self._load_config()
-        if "connectors" not in cfg:
-            cfg["connectors"] = {}
-
-        cfg["connectors"][connector_id] = {
-            **settings,
-            "enabled": True,
-        }
-        self._save_config(cfg)
+        spec = self._spec(connector_id)
+        if not spec:
+            return {"ok": False, "error": f"Unknown connector '{connector_id}'"}
+        cfg = self.get_settings(connector_id)
+        for f in spec["fields"]:
+            value = str(settings.get(f["key"], "")).strip()
+            if value and value != "••••••":   # an untouched masked field keeps its saved value
+                cfg[f["key"]] = value
+        missing = [f["label"] for f in spec["fields"] if f["required"] and not cfg.get(f["key"])]
+        if missing:
+            return {"ok": False, "error": f"Missing: {', '.join(missing)}"}
+        if connector_id == "obsidian":
+            from connectors.obsidian_connector import get_obsidian_connector
+            if not Path(cfg["vault_path"]).expanduser().is_dir():
+                return {"ok": False, "error": "That folder does not exist on this computer"}
+            get_obsidian_connector().set_vault_path(cfg["vault_path"])
+        update_config({"connectors": {**self._saved(), connector_id: {**cfg, "enabled": True}}})
         return {"ok": True, "connector_id": connector_id, "status": "configured"}
 
     def disconnect_connector(self, connector_id: str) -> dict[str, Any]:
-        cfg = self._load_config()
-        if "connectors" in cfg and connector_id in cfg["connectors"]:
-            del cfg["connectors"][connector_id]
-            self._save_config(cfg)
+        saved = self._saved()
+        if saved.pop(connector_id, None) is not None:
+            update_config({"connectors": saved})
         return {"ok": True, "connector_id": connector_id, "status": "disconnected"}
 
-    def fetch_data(self, connector_id: str, **kwargs: Any) -> Any:
-        if connector_id == "rss":
-            url = kwargs.get("url") or "https://news.ycombinator.com/rss"
-            return fetch_rss(url)
-        return {"message": f"Connector '{connector_id}' ready for syncing."}
+    def fetch_data(self, connector_id: str, limit: int = 10, **_: Any) -> dict[str, Any]:
+        """Read a connector: {"ok": True, "items": [...]} or {"ok": False, "error": ...}."""
+        if connector_id not in self._FETCHERS:
+            return {"ok": False, "error": f"Unknown connector '{connector_id}'"}
+        if not self.is_connected(connector_id) and connector_id not in ("rss", "obsidian"):
+            return {"ok": False, "error": f"{self._spec(connector_id)['name']} is not connected. Add it in Connectors."}
+        try:
+            return {"ok": True, "items": self._FETCHERS[connector_id](self.get_settings(connector_id), limit)}
+        except Exception as e:
+            return {"ok": False, "error": f"{self._spec(connector_id)['name']}: {e}"}
 
 
 _mgr = ConnectorManager()
 
+
 def get_connector_manager() -> ConnectorManager:
     return _mgr
+
+
+def read_connector(parameters: dict, player=None) -> str:
+    """Tool wrapper: read recent items from one connected source."""
+    source = str(parameters.get("source", "")).lower().strip()
+    source = {"email": "gmail", "mail": "gmail", "calendar": "gcalendar", "news": "rss"}.get(source, source)
+    res = _mgr.fetch_data(source, limit=int(parameters.get("limit") or 8))
+    if not res["ok"]:
+        return res["error"]
+    if not res["items"]:
+        return "Nothing new there."
+    return "\n".join(f"- {i['title']}" + (f" ({i['published']})" if i.get("published") else "")
+                     + (f": {i['summary']}" if i.get("summary") else "") for i in res["items"])

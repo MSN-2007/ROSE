@@ -1,0 +1,495 @@
+"use strict";
+// ROSE dashboard. All text reaches the page through textContent, so nothing a tool returns can run as HTML.
+
+const $ = (id) => document.getElementById(id);
+const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+function h(tag, props = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "class") el.className = v;
+    else if (k in el && k !== "list") el[k] = v;
+    else el.setAttribute(k, v);
+  }
+  el.append(...kids.flat().filter((k) => k !== null && k !== undefined && k !== false));
+  return el;
+}
+
+// ── Session ────────────────────────────────────────────────────────────────
+let token = document.querySelector("meta[name=rose-token]").content || sessionStorage.getItem("rose_token") || "";
+
+async function resume() {
+  const device = localStorage.getItem("rose_device");
+  if (device) {
+    const res = await fetch("/api/device-login", { method: "POST", body: JSON.stringify({ device_token: device }) }).catch(() => null);
+    const data = res && res.ok ? await res.json() : null;
+    if (data) { token = data.token; sessionStorage.setItem("rose_token", token); return true; }
+    if (res && res.status === 401) localStorage.removeItem("rose_device");
+    if (!res) return false;
+  }
+  location.replace("/login");
+  return false;
+}
+
+async function api(path, options = {}) {
+  const send = () => fetch(path, {
+    method: options.method || (options.body ? "POST" : "GET"),
+    headers: { Authorization: `Bearer ${token}` },
+    body: options.body instanceof FormData ? options.body : options.body && JSON.stringify(options.body),
+  });
+  let res;
+  try {
+    res = await send();
+    if (res.status === 401 && await resume()) res = await send();
+  } catch { return { ok: false, error: "Can't reach ROSE. Check that it is running." }; }
+  if (options.blob) return res.ok ? res.blob() : null;
+  return res.json().catch(() => ({ ok: false, error: `ROSE answered with an error (${res.status}).` }));
+}
+
+let toastTimer;
+function toast(text) {
+  $("toast").textContent = text;
+  $("toast").classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $("toast").classList.remove("show"), 4500);
+}
+// Run a request, say what happened, and refresh the page if it worked.
+async function act(promise, done, refresh = true) {
+  const res = await promise;
+  if (res.ok === false) toast(res.error || res.message || "That didn't work.");
+  else { toast(typeof done === "function" ? done(res) : res.message || done); if (refresh) show(current, false); }
+  return res;
+}
+
+// ── The rose ───────────────────────────────────────────────────────────────
+// A rose curve, r = cos(kθ), layered three deep. How far it opens follows ROSE's state.
+const rose = { state: "idle", open: 0.45, turn: 0, canvases: new Set() };
+const TARGET = { offline: 0.16, idle: 0.55, listening: 0.8, thinking: 0.68, speaking: 1 };
+
+function drawRose(canvas, t) {
+  const size = canvas.clientWidth, dpr = Math.min(devicePixelRatio || 1, 2);
+  if (!size) return;
+  if (canvas.width !== Math.round(size * dpr)) canvas.width = canvas.height = Math.round(size * dpr);
+  const c = canvas.getContext("2d"), css = getComputedStyle(document.documentElement);
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  c.clearRect(0, 0, size, size);
+  c.translate(size / 2, size / 2);
+  const beat = rose.state === "speaking" ? Math.sin(t / 130) * 0.05 : Math.sin(t / 1400) * 0.02;
+  c.fillStyle = c.strokeStyle = css.getPropertyValue(rose.state === "offline" ? "--quiet" : "--petal");
+  for (const [layer, scale] of [1, 0.76, 0.5].entries()) {
+    const radius = size * 0.47 * scale * (0.42 + 0.58 * rose.open + beat);
+    c.save();
+    c.rotate(rose.turn * (layer % 2 ? -1 : 1) + layer * 0.5);
+    c.beginPath();
+    for (let i = 0; i <= 720; i++) {
+      const a = (i / 720) * Math.PI * 2;
+      const r = radius * Math.pow(Math.abs(Math.cos(2.5 * a)), 0.35 + (1 - rose.open) * 0.5);
+      c.lineTo(r * Math.cos(a), r * Math.sin(a));
+    }
+    c.closePath();
+    c.globalAlpha = 0.22 + layer * 0.1;
+    c.fill();
+    if (size > 60) { c.globalAlpha = 0.6; c.lineWidth = 1.2; c.stroke(); }
+    c.restore();
+  }
+  c.globalAlpha = 1;
+  c.fillStyle = css.getPropertyValue("--pollen");
+  c.beginPath(); c.arc(0, 0, size * 0.045 * (1 + beat * 3), 0, 7); c.fill();
+}
+let last = 0;
+function animate(t) {
+  const dt = Math.min(50, t - last); last = t;
+  rose.open += (TARGET[rose.state] - rose.open) * Math.min(1, dt / 260);
+  rose.turn += dt * (rose.state === "thinking" ? 0.0011 : 0.00007);
+  for (const c of rose.canvases) c.isConnected ? drawRose(c, t) : rose.canvases.delete(c);
+  if (!reduced) requestAnimationFrame(animate);
+}
+function roseCanvas() {
+  const c = h("canvas", { "aria-hidden": "true" });
+  rose.canvases.add(c);
+  return c;
+}
+const STATUS = { offline: "Reconnecting to ROSE…", idle: "Ready", listening: "Listening", thinking: "Working on it…", speaking: "Speaking" };
+function setState(state) {
+  rose.state = state;
+  if ($("status")) $("status").textContent = STATUS[state];
+  if (reduced) { rose.open = TARGET[state]; requestAnimationFrame(animate); }
+}
+const rest = () => setState(mic ? "listening" : "idle");
+
+// ── Text formatting ────────────────────────────────────────────────────────
+function inline(text) {
+  const out = [];
+  const re = /`([^`]+)`|\*\*([^*]+)\*\*|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>)\]]+)/g;
+  let at = 0, m;
+  while ((m = re.exec(text))) {
+    out.push(text.slice(at, m.index));
+    if (m[1]) out.push(h("code", {}, m[1]));
+    else if (m[2]) out.push(h("strong", {}, m[2]));
+    else out.push(h("a", { href: m[4] || m[5], target: "_blank", rel: "noopener noreferrer" }, m[3] || m[5]));
+    at = re.lastIndex;
+  }
+  out.push(text.slice(at));
+  return out;
+}
+function rich(text) {
+  const out = [];
+  for (const [i, part] of text.split(/```[^\n]*\n?/).entries()) {
+    if (i % 2) { out.push(h("pre", {}, part.trimEnd())); continue; }
+    let list = null, para = [];
+    const flush = () => { if (para.length) out.push(h("p", {}, para.flatMap((l, n) => (n ? [h("br"), ...inline(l)] : inline(l))))); para = []; };
+    for (const line of part.split("\n")) {
+      const item = line.match(/^\s*(?:([-*•])|\d+[.)])\s+(.*)/), head = line.match(/^#{1,4}\s+(.*)/);
+      if (item) {
+        flush();
+        const tag = item[1] ? "UL" : "OL";
+        if (!list || list.tagName !== tag) out.push((list = h(tag.toLowerCase())));
+        list.append(h("li", {}, inline(item[2])));
+      } else {
+        list = null;
+        if (head) { flush(); out.push(h("h3", {}, inline(head[1]))); }
+        else if (line.trim()) para.push(line);
+        else flush();
+      }
+    }
+    flush();
+  }
+  return out;
+}
+
+// ── Live connection ────────────────────────────────────────────────────────
+let socket, retry = 1000, items = [], draft = null, pending = [];
+const speakReplies = () => localStorage.getItem("rose_speak") === "1";
+const wsUrl = (path) => `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${path}`;
+
+function connect() {
+  socket = new WebSocket(wsUrl("/ws"));
+  socket.onopen = () => { socket.send(JSON.stringify({ token })); };
+  socket.onmessage = (e) => handle(JSON.parse(e.data));
+  socket.onclose = async (e) => {
+    setState("offline");
+    if (e.code === 4001 && !(await resume())) return;
+    setTimeout(connect, retry);
+    retry = Math.min(retry * 1.7, 15000);
+  };
+}
+function handle(ev) {
+  switch (ev.type) {
+    case "history": retry = 1000; items = ev.items; draft = null; rest(); renderLog(); refreshPending(); refreshEngine(); break;
+    case "log":
+      draft = null; items.push(ev); renderLog();
+      if (ev.speaker === "rose") { rest(); say(ev.text); }
+      break;
+    case "learned": items.push(ev); renderLog(); break;
+    case "thinking": if (ev.on) setState("thinking"); else rest(); break;
+    case "delta": draft = (draft ? draft + " " : "") + ev.text; renderLog(); break;
+    case "tool": if ($("status") && ev.status === "running") $("status").textContent = `Using ${ev.name.replaceAll("_", " ")}…`; break;
+    case "approval": refreshPending(); if (current === "approvals") show("approvals", false); break;
+    case "reset": items = []; draft = null; renderLog(); break;
+  }
+}
+function say(text) {
+  if (!speakReplies() || !window.speechSynthesis) return;
+  const u = new SpeechSynthesisUtterance(text.replace(/```[\s\S]*?```|https?:\/\/\S+|[*_#`]/g, " ").slice(0, 1200));
+  u.onstart = () => setState("speaking");
+  u.onend = rest;
+  speechSynthesis.speak(u);
+}
+async function refreshPending() {
+  const data = await api("/api/security/pending");
+  pending = data.pending || [];
+  drawNav();
+  const box = $("notice");
+  box.hidden = !pending.length || current === "approvals";
+  if (box.hidden) return;
+  const first = pending[0];
+  box.replaceChildren(h("span", {}, pending.length > 1 ? `${pending.length} actions need your approval.` : `Needs your approval: ${first.description}`),
+    h("button", { onclick: () => show("approvals") }, pending.length > 1 ? "Review them" : "Review it"));
+}
+let engine = null;
+async function refreshEngine() { engine = await api("/api/overview"); drawNav(); }
+
+// ── Microphone ─────────────────────────────────────────────────────────────
+let mic = null;
+async function toggleMic() {
+  if (mic) { mic.stop(); return; }
+  if (!navigator.mediaDevices || !window.AudioWorkletNode) { toast("The microphone needs https or localhost. Connect with the code from Settings."); return; }
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
+  catch { toast("Microphone access was blocked. Allow it in your browser's site settings."); return; }
+  const ctx = new AudioContext(), ws = new WebSocket(wsUrl("/ws/phone-audio"));
+  mic = { stop() { stream.getTracks().forEach((t) => t.stop()); ctx.close(); ws.close(); mic = null; rest(); micButton(); } };
+  ws.onopen = () => ws.send(JSON.stringify({ token }));
+  ws.onclose = () => mic && mic.stop();
+  await ctx.audioWorklet.addModule("/static/mic.js");
+  const node = new AudioWorkletNode(ctx, "mic");
+  node.port.onmessage = (e) => ws.readyState === 1 && rose.state !== "speaking" && ws.send(e.data);
+  ctx.createMediaStreamSource(stream).connect(node);
+  node.connect(ctx.destination);
+  setState("listening"); micButton();
+}
+function micButton() {
+  const b = $("mic");
+  if (b) { b.textContent = mic ? "Stop" : "Talk"; b.classList.toggle("live", !!mic); }
+}
+
+// ── Pages ──────────────────────────────────────────────────────────────────
+const page = (title, intro, ...blocks) => h("div", { class: "page" }, h("header", {}, h("h1", {}, title), intro && h("p", {}, intro)), ...blocks);
+const block = (title, ...kids) => h("section", { class: "block" }, title && h("h2", {}, title), ...kids);
+const empty = (text) => h("p", { class: "empty" }, text);
+const rows = (data, make, none) => (data && data.length ? h("ul", { class: "list" }, data.map(make)) : empty(none));
+const li = (title, detail, ...controls) => h("li", {}, h("div", {}, h("h3", {}, title), detail && h("p", { class: "hint" }, detail)), h("div", { class: "row" }, controls));
+let ids = 0;
+function field(label, name, props = {}, hint) {
+  const id = `f${++ids}`, { options, tag, ...rest } = props;
+  const input = options ? h("select", { id, name }, options.map(([v, t]) => h("option", { value: v, selected: v === rest.value }, t))) : h(tag || "input", { id, name, ...rest });
+  return h("div", {}, h("label", { htmlFor: id }, label), input, hint && h("p", { class: "hint" }, hint));
+}
+function toggle(label, note, checked, onchange, name) {
+  const id = `f${++ids}`;
+  return h("div", { class: "switch" }, h("span", {}, h("label", { htmlFor: id }, label), note && h("small", {}, note)), h("input", { id, name: name || "", type: "checkbox", checked, onchange: (e) => onchange && onchange(e.target.checked) }));
+}
+function form(submit, onsubmit, ...kids) {
+  return h("form", { class: "form", onsubmit: async (e) => {
+    e.preventDefault();
+    const button = e.target.querySelector(".primary");
+    button.disabled = true;
+    try { await onsubmit(Object.fromEntries(new FormData(e.target)), e.target); } finally { button.disabled = false; }
+  } }, ...kids, h("div", { class: "row" }, h("button", { class: "primary" }, submit)));
+}
+const remove = (label, path, options = { method: "DELETE" }) => h("button", { class: "plain", onclick: () => act(api(path, options), "Removed.") }, label);
+const when = (iso) => new Date(iso).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+
+function renderLog() {
+  const log = $("log");
+  if (!log) return;
+  log.parentElement.classList.toggle("empty", !items.length && !draft);
+  const follow = log.scrollHeight - log.scrollTop - log.clientHeight < 140;
+  log.replaceChildren(...items.map((i) => i.type === "learned"
+    ? h("div", { class: "event" }, `Learned: ${i.text}`)
+    : h("div", { class: `msg ${i.speaker === "user" ? "user" : "rose"}` }, i.speaker === "user" ? i.text : rich(i.text))),
+    ...(draft ? [h("div", { class: "msg rose" }, rich(draft))] : []));
+  if (follow) log.scrollTop = log.scrollHeight;
+}
+
+const IDEAS = ["Plan my day", "Research the best budget laptops", "Teach me how photosynthesis works", "Remind me to stretch every hour"];
+const views = {
+  chat: { name: "Chat", wide: true, async draw() {
+    const input = h("textarea", { rows: 1, placeholder: "Ask or tell ROSE anything", "aria-label": "Message", oninput() { this.style.height = "auto"; this.style.height = `${this.scrollHeight}px`; } });
+    const send = async (text) => {
+      text = text.trim();
+      if (!text) return;
+      input.value = ""; input.style.height = "";
+      setState("thinking");
+      const res = await api("/api/command", { body: { text } });
+      if (!res.ok) { toast(res.error); input.value = text; rest(); }
+    };
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(input.value); } });
+    const picker = h("input", { type: "file", hidden: true, onchange: async () => {
+      const data = new FormData(); data.append("file", picker.files[0]);
+      toast("Adding the file…");
+      const res = await api("/api/upload", { body: data });
+      picker.value = "";
+      if (res.ok) { input.value = `Use this file: ${res.path}\n${input.value}`; input.dispatchEvent(new Event("input")); input.focus(); toast(`Added ${res.name}. Say what to do with it.`); }
+      else toast(res.error);
+    } });
+    return h("div", { class: "chat empty" },
+      h("div", { class: "bloom" }, roseCanvas(), h("h1", {}, "What can I do for you?"), h("p", { id: "status" }, STATUS[rose.state]),
+        h("div", { class: "ideas" }, IDEAS.map((t) => h("button", { onclick: () => send(t) }, t)))),
+      h("div", { id: "log", class: "log", role: "log", "aria-live": "polite" }),
+      h("form", { class: "composer", onsubmit: (e) => { e.preventDefault(); send(input.value); } },
+        h("button", { type: "button", class: "plain", onclick: () => picker.click() }, "Add file"), picker, input,
+        h("button", { type: "button", id: "mic", onclick: toggleMic }, "Talk"), h("button", { class: "primary" }, "Send")),
+      h("div", { class: "under" },
+        h("button", { class: "plain", onclick: (e) => { const on = !speakReplies(); localStorage.setItem("rose_speak", on ? "1" : "0"); if (!on) speechSynthesis.cancel(); e.target.textContent = on ? "Reading replies aloud" : "Read replies aloud"; } }, speakReplies() ? "Reading replies aloud" : "Read replies aloud"),
+        h("button", { class: "plain", onclick: () => act(api("/api/conversation/reset", { method: "POST" }), "Started a new conversation.", false) }, "New conversation")));
+  }, after() { renderLog(); const l = $("log"); l.scrollTop = l.scrollHeight; micButton(); } },
+
+  approvals: { name: "Approvals", async draw() {
+    const [now, past] = await Promise.all([api("/api/security/pending"), api("/api/security/audit")]);
+    const decide = (id, choice) => act(api(`/api/security/${choice}`, { body: { action_id: id } }), choice === "approve" ? "Approved. Running now." : "Rejected. Nothing was changed.").then(refreshPending);
+    const list = (now.pending || []).map((a) => h("article", { class: `approval t${a.tier}` },
+      h("h2", {}, a.description), h("p", { class: "hint" }, a.tier === 3 ? "This can't be undone." : "This changes or sends something."),
+      h("details", {}, h("summary", {}, "Show details"), h("pre", {}, JSON.stringify(a.parameters, null, 2))),
+      h("div", { class: "row" }, h("button", { class: "primary", onclick: () => decide(a.id, "approve") }, "Approve"), h("button", { onclick: () => decide(a.id, "reject") }, "Reject"))));
+    const log = (past.log || []).filter((a) => a.tier >= 2 && a.status !== "approved" && a.status !== "pending").slice(0, 30);
+    return page("Approvals", "ROSE asks before it sends, overwrites, deletes, runs code or spends. Requests expire after 15 minutes.",
+      block(null, ...(list.length ? list : [empty("Nothing is waiting for you.")])),
+      block("Earlier decisions", rows(log, (a) => li(a.description, when(a.logged_at || a.timestamp), h("span", { class: a.status === "executed" ? "good" : a.status === "failed" ? "bad" : "" }, { executed: "Done", failed: "Failed", rejected: "Rejected", expired: "Expired", dry_run: "Test only" }[a.status] || a.status)), "No decisions yet.")));
+  } },
+
+  skills: { name: "Skills", async draw() {
+    const [data, learned] = await Promise.all([api("/api/skills"), api("/api/learning")]);
+    const run = (s) => h("details", {}, h("summary", {}, "Run it"), form("Run", async (v, f) => {
+      const params = Object.fromEntries(Object.entries(v).filter(([, x]) => x !== ""));
+      const res = await api("/api/skills/execute", { body: { id: s.id, params } });
+      f.querySelector("pre")?.remove();
+      f.append(h("pre", {}, res.message || res.error));
+      refreshPending();
+    }, ...(s.params || []).map((p) => field(p.name.replaceAll("_", " "), p.name, { required: p.required }))));
+    return page("Skills", "ROSE picks a skill by itself when your request matches. It also learns from you as you work together.",
+      block("What it has learned about working with you",
+        rows(learned.lessons, (l) => li(l.text, when(l.created), remove("Forget", `/api/learning/${l.id}`)), "Nothing yet. Correct ROSE or tell it how you like things, and it will remember here."),
+        h("details", {}, h("summary", {}, "Teach it a rule"), form("Teach", (v) => act(api("/api/learning", { body: v }), "Learned."), field("Rule", "text", { required: true, placeholder: "Always answer in metric units" })))),
+      block("Know-how", h("p", { class: "hint" }, "Step-by-step instructions, in the open SKILL.md format."),
+        rows(data.agent_skills, (s) => h("li", {}, h("div", {}, h("h3", {}, s.name.replaceAll("-", " ")), h("p", { class: "hint" }, s.description), h("details", {}, h("summary", {}, "Read it"), h("pre", {}, s.body))),
+          s.origin === "learned" ? remove("Delete", `/api/agent-skills/${s.name}`) : null), "No skills found."),
+        h("details", {}, h("summary", {}, "Write a new skill"), form("Save skill", (v) => act(api("/api/agent-skills", { body: v }), "Skill saved."),
+          field("Name", "name", { required: true, placeholder: "weekly-report" }), field("When to use it", "description", { required: true, placeholder: "Write my weekly report. Use when I ask for a status update." }),
+          field("Steps", "instructions", { tag: "textarea", required: true })))),
+      block("Code skills", rows(data.skills, (s) => h("li", {}, h("div", {}, h("h3", {}, s.name), h("p", { class: "hint" }, s.description), run(s)),
+          h("input", { type: "checkbox", checked: s.enabled, "aria-label": `Use ${s.name}`, onchange: (e) => act(api("/api/skills/toggle", { body: { id: s.id, enabled: e.target.checked } }), "Saved.", false) })), "No code skills installed."),
+        h("details", {}, h("summary", {}, "Have ROSE write one"), form("Write and test it", (v) => act(api("/api/skills/learn", { body: v }), "Waiting for your approval.").then(refreshPending),
+          field("Name", "task_name", { required: true }), field("What it should do", "task_description", { tag: "textarea", required: true }, "ROSE researches it, writes Python and tests it. You approve before anything runs."))),
+        h("details", {}, h("summary", {}, "Install from a link or file"), form("Install", (v) => act(api("/api/skills/install", { body: v }), "Waiting for your approval.").then(refreshPending), field("Link or path to a .py file", "source", { required: true }, "Only install code you trust.")))));
+  } },
+
+  automations: { name: "Automations", async draw() {
+    const [t, m] = await Promise.all([api("/api/scheduler/tasks"), api("/api/monitors")]);
+    const plain = (x) => x.schedule_type === "cron" ? `Schedule ${x.schedule_value}` : x.schedule_type === "once" ? "Once" : `Every ${x.schedule_value >= 3600 ? `${+(x.schedule_value / 3600).toFixed(1)} hours` : `${+(x.schedule_value / 60).toFixed(1)} minutes`}`;
+    const DAYS = [["*", "Every day"], ["1-5", "Weekdays"], ["0,6", "Weekends"], ...["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"].map((d, i) => [String(i), `Every ${d}`]), ["once", "Only once"]];
+    return page("Automations", "Things ROSE does on its own while it is running. Steps that need approval still wait for you.",
+      block("Scheduled", rows(t.tasks, (x) => li(x.prompt, plain(x) + (x.enabled && x.next_run ? `. Next: ${when(x.next_run * 1000)}` : ". Off"),
+          h("input", { type: "checkbox", checked: x.enabled, "aria-label": "On", onchange: (e) => act(api(`/api/scheduler/tasks/${x.id}/toggle`, { body: { enabled: e.target.checked } }), "Saved.") }), remove("Delete", `/api/scheduler/tasks/${x.id}`)), "Nothing scheduled. Add your first one below."),
+        form("Schedule it", (v) => {
+          const [hh, mm] = v.time.split(":").map(Number);
+          const next = new Date(); next.setHours(hh, mm, 0, 0); if (next <= new Date()) next.setDate(next.getDate() + 1);
+          const local = new Date(next - next.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+          return act(api("/api/scheduler/tasks", { body: { prompt: v.prompt, ...(v.days === "once" ? { schedule_type: "once", schedule_value: local } : { schedule_type: "cron", schedule_value: `${mm} ${hh} * * ${v.days}` }) } }), "Scheduled.");
+        }, field("What should ROSE do?", "prompt", { required: true, placeholder: "Give me my morning briefing" }), field("Time", "time", { type: "time", value: "08:30", required: true }), field("Repeat", "days", { options: DAYS, value: "*" }))),
+      block("Topics to watch", h("p", { class: "hint" }, "Checked once a day. ROSE tells you when there is a new headline."),
+        rows(m.monitors, (x) => li(x, null, h("button", { class: "plain", onclick: () => act(api("/api/monitors", { body: { action: "remove", topic: x } }), "Removed.") }, "Stop")), "Not watching anything."),
+        form("Watch it", (v) => act(api("/api/monitors", { body: { action: "add", ...v } }), "Watching."), field("Topic", "topic", { required: true, placeholder: "James Webb telescope" }))));
+  } },
+
+  memory: { name: "Memory", async draw() {
+    const [m, k] = await Promise.all([api("/api/memory"), api("/api/knowledge")]);
+    const facts = Object.entries(m.memory || {}).flatMap(([c, e]) => c === "sessions" || typeof e !== "object" ? [] : Object.entries(e).map(([key, v]) => ({ c, key, value: v?.value ?? String(v) })));
+    const found = h("div", { class: "block" });
+    const CATS = ["notes", "identity", "preferences", "projects", "relationships", "wishes"].map((c) => [c, c[0].toUpperCase() + c.slice(1)]);
+    return page("Memory", "What ROSE knows about you and your documents. It stays on this computer.",
+      block("About you", rows(facts, (f) => li(f.key.replaceAll("_", " "), f.value, remove("Forget", `/api/memory/${f.c}/${encodeURIComponent(f.key)}`)), "Nothing saved yet. Tell ROSE about yourself in chat, or add a fact here."),
+        h("details", {}, h("summary", {}, "Add a fact"), form("Remember it", (v) => act(api("/api/memory", { body: v }), "Remembered."), field("Kind", "category", { options: CATS, value: "notes" }), field("Name", "key", { required: true, placeholder: "favourite tea" }), field("Value", "value", { required: true })))),
+      block("Your documents", form("Search", async (v) => {
+          const r = await api(`/api/knowledge?q=${encodeURIComponent(v.q)}`);
+          found.replaceChildren(...(r.results?.length ? r.results.map((x) => h("article", {}, h("h3", {}, x.source), h("p", {}, x.content.slice(0, 500)))) : [empty("Nothing matches.")]));
+        }, field("Search your documents", "q", { required: true, type: "search" })), found,
+        rows(k.sources, (s) => li(s.source, `${s.chunks} passages`, h("button", { class: "plain", onclick: () => act(api("/api/knowledge/remove", { body: { source: s.source } }), "Removed.") }, "Remove")), "No documents yet. Add a file or folder so ROSE can answer from it."),
+        form("Add documents", (v) => act(api("/api/knowledge", { body: v }), (r) => `Added ${r.files} files.`), field("File or folder", "path", { required: true }, "Full path on the computer running ROSE. Text, PDF, Word and code files work. ROSE keeps a searchable copy; files with passwords or keys in the name are skipped."))));
+  } },
+
+  connections: { name: "Connections", async draw() {
+    const d = await api("/api/connectors");
+    return page("Connections", "Accounts ROSE can read from. Passwords and tokens are saved on this computer only.",
+      block(null, h("ul", { class: "list" }, (d.connectors || []).map((c) => {
+        const out = h("div");
+        return h("li", {}, h("div", {}, h("h3", {}, c.name), h("p", { class: "hint" }, c.description),
+          h("details", {}, h("summary", {}, c.connected ? "Change settings" : "Connect"), form("Save", (v) => act(api(`/api/connectors/${c.id}/config`, { body: v }), `${c.name} saved.`),
+            ...c.fields.map((f) => field(f.label, f.key, { value: c.config[f.key] || "", type: f.secret ? "password" : "text", required: f.required, autocomplete: "off" }, f.hint)))), out),
+          h("div", { class: "row" }, c.connected && h("button", { onclick: async () => {
+            out.replaceChildren(empty("Checking…"));
+            const r = await api(`/api/connectors/${c.id}/items`);
+            out.replaceChildren(r.ok ? rows(r.items.slice(0, 5), (i) => li(i.title, [i.summary, i.published].filter(Boolean).join(", ")), "It works, but there is nothing to show.") : h("p", { class: "bad" }, r.error));
+          } }, "Check"), c.connected && remove("Disconnect", `/api/connectors/${c.id}/disconnect`, { method: "POST" })));
+      }))),
+      block("Tool servers", h("p", { class: "hint" }, "Programs that give ROSE extra tools through the Model Context Protocol. Each tool call needs your approval."),
+        rows(d.mcp, (s) => li(s.name, [s.command, ...s.args].join(" "), h("span", {}, s.status === "running" ? "Running" : "Starts when needed"), remove("Remove", `/api/mcp/${encodeURIComponent(s.name)}`)), "No tool servers yet."),
+        form("Add server", (v) => act(api("/api/mcp", { body: v }), "Waiting for your approval.").then(refreshPending), field("Name", "name", { required: true }), field("Command", "command", { required: true, placeholder: "npx -y @modelcontextprotocol/server-everything" }, "This runs a program on your computer. Only add servers you trust."))));
+  } },
+
+  home: { name: "Home", async draw() {
+    const d = await api("/api/home");
+    if (!d.ok) return page("Home", null, block(null, empty(d.error), h("div", {}, h("button", { class: "primary", onclick: () => show("connections") }, "Open connections"))));
+    const send = (action, e, value) => act(api("/api/home", { body: { action, entity: e.entity, ...(value === undefined ? {} : { value }) } }), "Done.").then(refreshPending);
+    const control = (e) => ({ lock: () => h("button", { onclick: () => send(e.state === "locked" ? "unlock" : "lock", e) }, e.state === "locked" ? "Unlock" : "Lock"),
+      cover: () => h("button", { onclick: () => send(e.state === "open" ? "close" : "open", e) }, e.state === "open" ? "Close" : "Open"),
+      scene: () => h("button", { onclick: () => send("on", e) }, "Start") }[e.domain]
+      || (["light", "switch", "fan", "input_boolean", "humidifier", "media_player"].includes(e.domain) ? () => h("input", { type: "checkbox", checked: !["off", "unavailable", "standby"].includes(e.state), "aria-label": `Turn ${e.name} on or off`, onchange: (x) => send(x.target.checked ? "on" : "off", e) }) : () => null))();
+    const group = (title, domains) => { const list = d.entities.filter((e) => domains.includes(e.domain)); return list.length ? block(title, rows(list, (e) => li(e.name, e.state, control(e)))) : null; };
+    return page("Home", "Locks, garage doors and alarms ask for approval before they change.", ...[
+      group("Lights and switches", ["light", "switch", "fan", "input_boolean"]), group("Scenes", ["scene"]), group("Climate", ["climate", "humidifier"]),
+      group("Doors and security", ["lock", "cover", "alarm_control_panel"]), group("Media", ["media_player"]), group("Sensors", ["sensor", "binary_sensor"])].filter(Boolean));
+  } },
+
+  activity: { name: "Activity", async draw() {
+    const [o, t, l] = await Promise.all([api("/api/overview"), api("/api/model_telemetry"), api("/api/learning")]);
+    const local = t.local_panel || {}, cloud = t.api_panel || {};
+    return page("Activity", "What ROSE has been doing and how the computer is holding up.",
+      block("This computer", h("table", {}, h("tbody", {}, [["Processor", o.cpu], ["Memory", o.ram], ["Disk", o.disk]].map(([n, v]) => h("tr", {}, h("td", {}, n), h("td", {}, v === undefined ? "Unknown" : `${Math.round(v)}%`)))))),
+      block("Language model", h("table", {}, h("thead", {}, h("tr", {}, ["Where", "Requests", "Words in (tokens)", "Words out (tokens)"].map((x) => h("th", {}, x)))),
+        h("tbody", {}, [["On this computer", local], ["Cloud", cloud]].map(([n, p]) => h("tr", {}, h("td", {}, n), [p.requests, p.input, p.output].map((x) => h("td", {}, (x || 0).toLocaleString()))))))),
+      block("Tools", l.tools?.length ? h("table", {}, h("thead", {}, h("tr", {}, ["Tool", "Used", "Failed"].map((x) => h("th", {}, x)))), h("tbody", {}, l.tools.map((x) => h("tr", {}, h("td", {}, x.tool.replaceAll("_", " ")), h("td", {}, x.calls), h("td", { class: x.failures ? "bad" : "" }, x.failures))))) : empty("No tools used yet.")));
+  } },
+
+  settings: { name: "Settings", async draw() {
+    const [s, o] = await Promise.all([api("/api/settings"), api("/api/overview")]);
+    const pair = h("div", { class: "block" }), theme = localStorage.getItem("rose_theme") || "auto";
+    const models = [...new Set([s.llm_model, ...(o.models || [])])].map((m) => [m, m]);
+    return page("Settings", null,
+      form("Save changes", async (v, f) => {
+        for (const box of f.querySelectorAll("input[type=checkbox]")) v[box.name] = box.checked;
+        await act(api("/api/settings", { body: v }), (r) => r.restart ? "Saved. Restart ROSE to use the new engine or voice." : "Changes saved.");
+        refreshEngine();
+      },
+        h("h2", {}, "You"), field("Your name", "user_name", { value: s.user_name }), field("Assistant's name", "assistant_name", { value: s.assistant_name }), field("City", "city", { value: s.city }, "Used for the weather in your briefing."),
+        h("h2", {}, "Engine"), field("Where ROSE thinks", "mode", { options: [["local", "On this computer (private)"], ["gemini", "Google Gemini (cloud)"]], value: s.mode }, "Gemini mode sends your voice and requests to Google."),
+        field("Gemini API key", "gemini_api_key", { type: "password", autocomplete: "off", placeholder: s.gemini_key_set ? "Saved. Leave empty to keep it" : "" }),
+        field("Local model", "llm_model", o.models?.length ? { options: models, value: s.llm_model } : { value: s.llm_model }, o.model_online ? "Larger models follow skills and use tools more reliably." : "The model server isn't running. Install Ollama from ollama.com, then run: ollama pull " + s.llm_model),
+        field("Model server", "llm_provider", { options: [["ollama", "Ollama"], ["openai", "LM Studio, Jan or another OpenAI-style server"]], value: s.llm_provider }), field("Server address", "llm_url", { value: s.llm_url }),
+        h("h2", {}, "Voice"), field("Speaking voice", "tts_engine", { options: [["kokoro", "Kokoro (private)"], ["edgetts", "Microsoft Edge (online)"], ["off", "Off"]], value: s.tts_engine }),
+        field("Speech recognition", "stt_model", { options: [["tiny", "Tiny, fastest"], ["base", "Base"], ["small", "Small"], ["medium", "Medium"], ["large-v3", "Large, most accurate"]], value: s.stt_model }),
+        toggle("Wait for a wake phrase", `Only respond after "Hey ${s.assistant_name}".`, s.wake_word_enabled, null, "wake_word_enabled"),
+        h("h2", {}, "Behaviour"), toggle("Learn from me", "Remember corrections and suggest new skills.", s.learning_enabled, null, "learning_enabled"),
+        toggle("Morning briefing", "When ROSE starts.", s.morning_brief_enabled, null, "morning_brief_enabled"), toggle("Speak up now and then", "A short check-in after a long silence.", s.proactive_enabled, null, "proactive_enabled")),
+      block("Appearance", h("div", { class: "form" }, h("div", {}, h("label", { htmlFor: "theme" }, "Theme"), h("select", { id: "theme", onchange: (e) => { localStorage.setItem("rose_theme", e.target.value); applyTheme(); } }, [["auto", "Match this device"], ["light", "Light"], ["dark", "Dark"]].map(([v, t]) => h("option", { value: v, selected: v === theme }, t)))))),
+      block("Phones", h("p", { class: "hint" }, "Use ROSE from a phone on the same Wi-Fi. Your phone will warn about the certificate once, because this computer made it."),
+        h("div", { class: "row" }, h("button", { onclick: async () => {
+          const r = await api("/api/remote", { method: "POST" });
+          if (!r.ok) { toast(r.error); return; }
+          const qr = h("div", { class: "qr" }); // the code is an SVG made by this server, parsed as an image document
+          const svg = new DOMParser().parseFromString(r.qr, "image/svg+xml").documentElement;
+          if (r.qr && svg.tagName === "svg") qr.append(document.importNode(svg, true));
+          pair.replaceChildren(r.qr ? qr : "", h("p", {}, "Scan this, or open ", h("b", {}, r.url), " and enter:"), h("p", { class: "key" }, r.key), h("p", { class: "hint" }, "Works once, for 10 minutes."));
+        } }, "Connect a phone"), s.devices > 0 && h("button", { onclick: () => act(api("/api/revoke-devices", { method: "POST" }), (r) => `Disconnected ${r.revoked}.`) }, `Disconnect all (${s.devices})`)), pair));
+  } },
+};
+
+let current = "chat";
+function drawNav() {
+  $("nav").replaceChildren(brand, ...Object.entries(views).map(([id, v]) => h("button", { onclick: () => show(id), ...(id === current ? { "aria-current": "page" } : {}) }, v.name, id === "approvals" && pending.length ? h("span", { class: "count" }, pending.length) : null)),
+    h("p", { class: "engine" }, ...(engine && engine.ok !== false ? [h("b", {}, engine.mode === "gemini" ? "Using Google Gemini" : engine.model_online ? "Private, on this computer" : "Model not running"), engine.mode === "gemini" ? "Requests go to the cloud" : engine.model_online ? engine.model : "See Settings"] : [])));
+}
+async function show(id, move = true) {
+  if (!views[id]) id = "chat";
+  current = id;
+  if (move && location.hash !== `#${id}`) history.pushState(null, "", `#${id}`);
+  drawNav();
+  const el = await views[id].draw();
+  if (current !== id) return;
+  $("view").classList.toggle("wide", !!views[id].wide);
+  const top = $("view").scrollTop;
+  $("view").replaceChildren(el);
+  $("view").scrollTop = move ? 0 : top;
+  views[id].after?.();
+  if (reduced) requestAnimationFrame(animate);
+  if (move) $("view").focus({ preventScroll: true });
+  if (move) refreshPending();
+}
+function applyTheme() {
+  const t = localStorage.getItem("rose_theme");
+  if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
+}
+
+const brand = h("div", { class: "brand" }, roseCanvas(), "ROSE");
+applyTheme();
+addEventListener("popstate", () => show(location.hash.slice(1), false));
+(async () => {
+  if (!token && !(await resume())) return;
+  drawNav();
+  requestAnimationFrame(animate);
+  connect();
+  await show(location.hash.slice(1) || "chat", false);
+  setInterval(refreshEngine, 60000);
+  navigator.serviceWorker?.register("/sw.js").catch(() => {});
+})();

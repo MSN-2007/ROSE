@@ -14,7 +14,17 @@ import threading
 from typing import Callable, Optional
 
 import numpy as np
-import sounddevice as sd
+
+
+class _LazySoundDevice:
+    """Loads sounddevice on first use, so ROSE still starts without PortAudio."""
+
+    def __getattr__(self, name: str):
+        import sounddevice
+        return getattr(sounddevice, name)
+
+
+sd = _LazySoundDevice()
 
 
 

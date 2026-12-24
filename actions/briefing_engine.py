@@ -1,92 +1,118 @@
 """
-actions/briefing_engine.py — ROSE Proactive Morning & Evening Briefing Engine
+actions/briefing_engine.py — morning and evening briefings (Tier 0).
 
-Generates time-of-day contextual digests:
-- Morning Briefing (Start of Day): Yesterday's consumed session recap, weather forecast, calendar events, unread topics.
-- Evening Briefing (End of Day): Daily accomplishments recap, task completion check, Obsidian daily note closure.
+Collects weather, calendar, unread mail, scheduled tasks and headlines in
+parallel. A source that is not connected is left out instead of guessed.
 """
-
 from __future__ import annotations
 
-import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from typing import Any
 
-from actions.weather_report import weather_action
-from connectors.obsidian_connector import get_obsidian_connector
+from connectors.connector_manager import get_connector_manager
+from memory.config_manager import load_api_keys
 from memory.memory_manager import load_memory, pop_last_session
 
 
+def _known(field: str) -> str:
+    entry = load_memory().get("identity", {}).get(field, {})
+    return str(entry.get("value", "") if isinstance(entry, dict) else entry).strip()
+
+
+def _weather(city: str) -> str:
+    if city in ("", "auto"):
+        city = str(load_api_keys().get("city") or _known("city"))
+    if not city:
+        return ""
+    from actions.weather_report import weather_action
+    return weather_action({"city": city}).split("\nTomorrow")[0]
+
+
+def _items(source: str, limit: int) -> list[dict[str, Any]]:
+    mgr = get_connector_manager()
+    if not mgr.is_connected(source):
+        return []
+    return mgr.fetch_data(source, limit=limit).get("items", [])
+
+
+def _headlines() -> list[str]:
+    items = _items("rss", 3)
+    if not items:
+        from actions.web_search import _ddg_news
+        items = _ddg_news("top world news today", max_results=3)
+    return [i["title"] for i in items][:3]
+
+
+def _tasks_today() -> list[str]:
+    from actions.task_scheduler import get_scheduler
+    today = datetime.now().date()
+    return [t["prompt"] for t in get_scheduler().list_tasks()
+            if t["enabled"] and t["next_run"] and datetime.fromtimestamp(t["next_run"]).date() == today]
+
+
 class BriefingEngine:
-    def __init__(self) -> None:
-        pass
+    def _collect(self, city: str) -> dict[str, Any]:
+        jobs = {"weather": lambda: _weather(city), "events": lambda: _items("gcalendar", 6),
+                "mail": lambda: _items("gmail", 5), "headlines": _headlines, "tasks": _tasks_today}
+        out: dict[str, Any] = {}
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            for name, future in {n: pool.submit(f) for n, f in jobs.items()}.items():
+                try:
+                    out[name] = future.result(timeout=25)
+                except Exception as e:
+                    print(f"[Briefing] {name} skipped: {e}")
+                    out[name] = []
+        today = datetime.now().date().isoformat()
+        out["events"] = [e for e in out["events"] if str(e.get("start", "")).startswith(today)]
+        return out
 
     def generate_morning_briefing(self, city: str = "auto") -> dict[str, Any]:
-        """Synthesizes the start-of-day morning briefing."""
         now = datetime.now()
-        date_str = now.strftime("%A, %B %d")
+        name = str(load_api_keys().get("user_name") or _known("name"))
+        part = "morning" if now.hour < 12 else "afternoon" if now.hour < 18 else "evening"
+        previous = pop_last_session()   # consumed, so it is mentioned only once
+        data = self._collect(city)
 
-        # 1. Pop yesterday's session summary so it's only spoken once
-        prev_session = pop_last_session()
-
-        # 2. Weather
-        weather_text = ""
-        try:
-            weather_text = weather_action({"city": city if city != "auto" else "London"})
-        except Exception:
-            weather_text = "Weather data currently standby."
-
-        # 3. Formulate briefing text
-        greeting = f"Good morning, sir. Today is {date_str}."
-        body_parts = [greeting]
-
-        if prev_session:
-            body_parts.append(f"Yesterday you worked on: {prev_session}.")
-
-        body_parts.append(weather_text)
-        body_parts.append("Systems are online and ready for today's tasks.")
-
-        full_text = " ".join(body_parts)
-        return {
-            "type": "morning_briefing",
-            "date": date_str,
-            "text": full_text,
-            "yesterday_recap": prev_session,
-            "weather": weather_text,
-        }
+        lines = [f"Good {part}{', ' + name if name else ''}. It's {now.strftime('%A, %B')} {now.day}."]
+        if previous:
+            lines.append(f"Last time: {previous['summary']}")
+        if data["weather"]:
+            lines.append(data["weather"])
+        if data["events"]:
+            lines.append("Today: " + "; ".join(f"{e['title']} ({e['published'].split(', ')[-1]})" for e in data["events"]))
+        if data["tasks"]:
+            lines.append("Scheduled: " + "; ".join(data["tasks"][:5]))
+        if data["mail"]:
+            lines.append(f"Unread mail: {'; '.join(m['title'] for m in data['mail'][:3])}")
+        if data["headlines"]:
+            lines.append("Headlines: " + " | ".join(data["headlines"]))
+        return {"type": "morning_briefing", "date": now.strftime("%A, %B %d"), "text": "\n".join(lines),
+                "yesterday_recap": previous, "weather": data["weather"], **{k: data[k] for k in ("events", "mail", "headlines")}}
 
     def generate_evening_briefing(self) -> dict[str, Any]:
-        """Synthesizes the end-of-day evening recap & Obsidian closure."""
+        from actions.trace_logger import get_trace_logger
         now = datetime.now()
-        date_str = now.strftime("%A, %B %d")
-
-        mem = load_memory()
-        active_projects = mem.get("projects", {})
-        proj_count = len(active_projects)
-
-        # Append evening summary to Obsidian Daily Note
-        obs = get_obsidian_connector()
-        summary_entry = f"Evening closeout completed. Active projects: {proj_count} tracked."
-        try:
-            obs.append_to_daily_note(f"**Day Wrap-up**: {summary_entry}")
-        except Exception:
-            pass
-
-        evening_text = (
-            f"Good evening, sir. Wrapping up for {date_str}. "
-            f"Your daily logs have been synchronized to Obsidian. "
-            f"You have {proj_count} active project track{'s' if proj_count != 1 else ''}. Have a restful evening."
-        )
-
-        return {
-            "type": "evening_briefing",
-            "date": date_str,
-            "text": evening_text,
-            "projects_count": proj_count,
-        }
+        projects = load_memory().get("projects", {})
+        today = now.date().isoformat()
+        done = [t for t in get_trace_logger().get_recent_traces(200)
+                if t.get("status") == "success" and datetime.fromisoformat(t["timestamp"]).astimezone().date().isoformat() == today]
+        lines = [f"Wrapping up {now.strftime('%A, %B')} {now.day}.",
+                 f"I ran {len(done)} action{'s' if len(done) != 1 else ''} for you today."]
+        if projects:
+            lines.append("Active projects: " + ", ".join(k.replace("_", " ") for k in list(projects)[:5]) + ".")
+        return {"type": "evening_briefing", "date": now.strftime("%A, %B %d"), "text": " ".join(lines),
+                "projects_count": len(projects), "actions_today": len(done)}
 
 
 _briefing_engine = BriefingEngine()
 
+
 def get_briefing_engine() -> BriefingEngine:
     return _briefing_engine
+
+
+def daily_briefing(parameters: dict, player=None) -> str:
+    if str(parameters.get("kind", "")).lower() == "evening":
+        return _briefing_engine.generate_evening_briefing()["text"]
+    return _briefing_engine.generate_morning_briefing(str(parameters.get("city") or "auto"))["text"]

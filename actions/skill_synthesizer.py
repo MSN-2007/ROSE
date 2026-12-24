@@ -5,7 +5,8 @@ Implements the Dynamic Skill Synthesis & Learning Loop:
 1. Capability Check: Determines if ROSE already knows how to perform task X.
 2. Research: Gathers API docs, GitHub repos, and tutorials via Deep Research.
 3. Extraction & Generation: Synthesizes an agentskills.io standard Python module.
-4. Sandboxed Verification: Executes a dry-run in an isolated subprocess.
+4. Test run: executes the code in a separate process and folder. This is not a security
+   sandbox, so the whole tool is Tier 2 and needs approval first.
 5. Self-Healing / Repair: Automatically patches code if sandbox execution fails.
 6. Persistence: Saves verified skill to skills/catalog/<name>.py and generates SKILL.md.
 """
@@ -113,7 +114,7 @@ class SkillSynthesizer:
             query = f"Python implementation and API guide for: {task_description}"
             research_summary = deep_research(query)
             context_parts.append(f"### TECHNICAL RESEARCH & DOCUMENTATION:\n{research_summary[:2500]}")
-            sources.append("Official Documentation & Technical Articles")
+            sources.append("Web research")
         except Exception as e:
             logger.warning(f"Deep research fallback: {e}")
             try:
@@ -128,11 +129,7 @@ class SkillSynthesizer:
         return {
             "context": combined_context,
             "sources": sources,
-            "comparative_summary": (
-                f"I evaluated multiple implementation approaches across {len(sources)} sources. "
-                "The official documentation recommends standard library/native APIs, while community repositories "
-                "demonstrate optimized helper patterns."
-            ),
+            "comparative_summary": f"Generated from research across: {', '.join(sources) or 'the task description only'}.",
         }
 
     def generate_skill_code(
@@ -145,7 +142,7 @@ class SkillSynthesizer:
         """
         Generate an agentskills.io compliant Python skill module.
         """
-        from core.llm_client import call_llm_text
+        from core.ai import generate_text
 
         slug_name = re.sub(r"[^a-zA-Z0-9_]", "_", task_name.lower().strip()).strip("_")
         if not slug_name:
@@ -182,7 +179,7 @@ REQUIREMENTS:
 3. Standard library or common packages only. No interactive prompts (e.g. no input()).
 4. Return ONLY valid Python code inside a ```python ... ``` block. No conversational fluff."""
 
-        raw_output = call_llm_text(prompt, timeout=45)
+        raw_output = generate_text(prompt, timeout=180)
 
         # Extract python code block
         match = re.search(r"```(?:python)?\s*\n([\s\S]*?)```", raw_output)
@@ -216,7 +213,7 @@ REQUIREMENTS:
         Generate standardized SKILL.md documentation following the Project ROSE & agentskills.io standard.
         """
         deps_str = ", ".join(dependencies) if dependencies else "standard library"
-        sources_str = "\n".join(f"- {s}" for s in (sources or ["Autonomous Research Agent", "Official Documentation"]))
+        sources_str = "\n".join(f"- {s}" for s in (sources or ["Task description"]))
 
         return f"""---
 Name: {skill_name}
@@ -255,7 +252,7 @@ Key-value parameters passed to `run(**kwargs)`.
 
 ## Test Results
 - **Status**: {test_results}
-- **Sandbox**: Passed isolated subprocess verification.
+- **Sandbox**: Ran without errors in a separate process.
 
 ## Implementation
 ```python
@@ -275,6 +272,9 @@ Key-value parameters passed to `run(**kwargs)`.
         Research -> Code Generation -> Sandbox Test -> Self-Healing Loop -> Persistence.
         """
         slug_name = re.sub(r"[^a-zA-Z0-9_]", "_", task_name.lower().strip()).strip("_") or "new_skill"
+        from skills.manager import _BUNDLED
+        if slug_name in _BUNDLED:
+            return SynthesisResult(ok=False, skill_name=slug_name, error="a built-in skill already has that name")
         logger.info(f"[SkillSynthesizer] Starting synthesis for '{slug_name}'...")
 
         # 1. Research across hybrid sources

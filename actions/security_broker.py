@@ -78,6 +78,8 @@ class SecurityBroker:
         "file_processor":         0,   # read/analyse only
         "manage_monitor":         0,   # list only
         "list_skills":            0,
+        "use_skill":              0,
+        "list_mcp_tools":         0,
         "deep_research":          0,
         "knowledge_search":       0,
         "ocr":                    0,
@@ -100,6 +102,7 @@ class SecurityBroker:
         "create_file":            1,
         "save_memory":            1,
         "forget_memory":          1,
+        "learn_lesson":           1,
         "knowledge_index":        1,
         "generate_image":         1,
         "reminder":               1,
@@ -117,6 +120,7 @@ class SecurityBroker:
         "delete_file":            2,
         "install_skill":          2,   # third-party code
         "learn_skill":            2,   # generated code
+        "create_skill":           2,   # saved instructions steer later behaviour
         "mcp_tool":               2,   # arbitrary external tool
         "mcp_add_server":         2,   # registers a command to run
         "run_shell":              2,

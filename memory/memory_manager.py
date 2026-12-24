@@ -1,8 +1,10 @@
 import json
 from datetime import datetime
-from threading import Lock
+from threading import RLock
 from pathlib import Path
 import sys
+
+from memory.config_manager import write_json_atomic
 
 
 def get_base_dir() -> Path:
@@ -13,9 +15,9 @@ def get_base_dir() -> Path:
 
 BASE_DIR         = get_base_dir()
 MEMORY_PATH      = BASE_DIR / "memory" / "long_term.json"
-_lock            = Lock()
+_lock            = RLock()
 MAX_VALUE_LENGTH = 380
-MEMORY_MAX_CHARS = 2200
+MEMORY_MAX_CHARS = 20000   # stored; the prompt excerpt has its own smaller limit
 
 def _empty_memory() -> dict:
     return {
@@ -73,10 +75,7 @@ def save_memory(memory: dict) -> None:
     memory = _trim_to_limit(memory)
     MEMORY_PATH.parent.mkdir(parents=True, exist_ok=True)
     with _lock:
-        MEMORY_PATH.write_text(
-            json.dumps(memory, indent=2, ensure_ascii=False),
-            encoding="utf-8",
-        )
+        write_json_atomic(MEMORY_PATH, memory, private=True)
 
 
 def _truncate_value(val: str) -> str:
@@ -111,9 +110,12 @@ def _recursive_update(target: dict, updates: dict) -> bool:
 def update_memory(memory_update: dict) -> dict:
     if not isinstance(memory_update, dict) or not memory_update:
         return load_memory()
-    memory = load_memory()
-    if _recursive_update(memory, memory_update):
-        save_memory(memory)
+    with _lock:   # hold across read and write so parallel saves don't lose entries
+        memory = load_memory()
+        changed = _recursive_update(memory, memory_update)
+        if changed:
+            save_memory(memory)
+    if changed:
         print(f"[Memory] 💾 Saved: {list(memory_update.keys())}")
     return memory
 
@@ -188,8 +190,8 @@ def format_memory_for_prompt(memory: dict | None) -> str:
 
     header = "[WHAT YOU KNOW ABOUT THIS PERSON — use naturally, never recite like a list]\n"
     result = header + "\n".join(lines)
-    if len(result) > 2000:
-        result = result[:1997] + "…"
+    if len(result) > 4000:
+        result = result[:3997] + "…"
 
     return result + "\n"
 
@@ -239,10 +241,7 @@ def save_session_summary(summary: str, language: str = "") -> None:
     memory["sessions"] = sessions[-_SESSION_MAX:]
     with _lock:
         MEMORY_PATH.parent.mkdir(parents=True, exist_ok=True)
-        MEMORY_PATH.write_text(
-            json.dumps(memory, indent=2, ensure_ascii=False),
-            encoding="utf-8",
-        )
+        write_json_atomic(MEMORY_PATH, memory, private=True)
     print(f"[Memory] 📝 Session saved ({entry['date']}): {summary[:60]}…")
 
 
@@ -261,10 +260,7 @@ def pop_last_session() -> dict | None:
                 return None
             entry = sessions.pop()          # remove the last entry
             memory["sessions"] = sessions
-            MEMORY_PATH.write_text(
-                json.dumps(memory, indent=2, ensure_ascii=False),
-                encoding="utf-8",
-            )
+            write_json_atomic(MEMORY_PATH, memory, private=True)
             return entry
         except Exception as e:
             print(f"[Memory] ⚠️ pop_last_session error: {e}")

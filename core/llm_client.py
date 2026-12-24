@@ -170,9 +170,8 @@ def warmup_model(system_prompt: str | None = None) -> bool:
         "messages":   messages,
         "stream":     False,
         "keep_alive": -1,
-        # num_gpu:99 → push ALL transformer layers to GPU (Ollama caps at available)
         # This is safe even without a GPU — Ollama silently ignores if n_gpu_layers=0
-        "options":    {"num_predict": 1, "num_gpu": 99},
+        "options":    {"num_predict": 1, "num_ctx": _context_tokens()},
     }
     try:
         resp = requests.post(f"{url}/api/chat", json=payload, timeout=180)
@@ -219,7 +218,15 @@ def check_model_available(log: Callable | None = None) -> bool:
 
 
 _cached_resolved_model: tuple[str, str, str] | None = None   # (url, configured model, resolved model)
+CONTEXT_TOKENS   = 8192   # Ollama's default window can cut off the prompt; override with llm_context
 MAX_REPLY_TOKENS = 1024   # tool-call JSON needs room; 150 truncated it
+
+
+def _context_tokens() -> int:
+    try:
+        return max(2048, int(_load_config().get("llm_context") or CONTEXT_TOKENS))
+    except (TypeError, ValueError):
+        return CONTEXT_TOKENS
 
 
 def get_llm_settings() -> tuple[str, str]:
@@ -320,7 +327,7 @@ def call_llm(
         "messages":   messages,
         "stream":     False,
         "keep_alive": -1,
-        "options":    {"num_predict": MAX_REPLY_TOKENS, "num_gpu": 99},
+        "options":    {"num_predict": MAX_REPLY_TOKENS, "num_ctx": _context_tokens()},
     }
     if tools:
         payload["tools"] = tools
@@ -386,7 +393,7 @@ def call_llm_text(
         oa_messages.append({"role": "user", "content": content})
         try:
             resp = requests.post(f"{url}/v1/chat/completions", timeout=timeout,
-                                 json={"model": m, "messages": oa_messages, "stream": False, "max_tokens": 2048})
+                                 json={"model": m, "messages": oa_messages, "stream": False, "max_tokens": 4096})
             resp.raise_for_status()
             return (resp.json()["choices"][0]["message"].get("content") or "").strip()
         except Exception as e:
@@ -400,7 +407,7 @@ def call_llm_text(
         user_msg["images"] = images
     messages.append(user_msg)
 
-    payload = {"model": m, "messages": messages, "stream": False, "keep_alive": -1, "options": {"num_predict": 2048}}
+    payload = {"model": m, "messages": messages, "stream": False, "keep_alive": -1, "options": {"num_predict": 4096, "num_ctx": _context_tokens()}}
 
     t0 = time.time()
     try:
@@ -420,7 +427,7 @@ def call_llm_text(
                 input_tokens=in_t,
                 output_tokens=out_t,
                 context_tokens=in_t,
-                context_limit=32768,
+                context_limit=_context_tokens(),
                 latency_ms=lat_ms,
                 status="COMPLETED",
                 is_local=True,
@@ -588,8 +595,7 @@ def call_llm_stream(
         "messages":   messages,
         "stream":     True,
         "keep_alive": -1,
-        # num_gpu:99 pushes all layers to GPU; num_thread removed (Ollama auto-tunes).
-        "options":    {"num_predict": MAX_REPLY_TOKENS, "num_gpu": 99},
+        "options":    {"num_predict": MAX_REPLY_TOKENS, "num_ctx": _context_tokens()},
     }
     if tools:
         payload["tools"] = tools
@@ -648,7 +654,7 @@ def call_llm_stream(
                             input_tokens=in_tokens,
                             output_tokens=out_tokens,
                             context_tokens=in_tokens,
-                            context_limit=32768,
+                            context_limit=_context_tokens(),
                             latency_ms=lat_ms,
                             status="COMPLETED",
                             is_local=True,

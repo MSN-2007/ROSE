@@ -1,993 +1,672 @@
 """
-dashboard/server.py — JARVIS Local HTTP Dashboard
+dashboard/server.py — ROSE's web dashboard and JSON API.
 
-Plain HTTP on port 8000 (no SSL warnings, no firewall issues).
-Security at the application layer: AES-256-CBC with session-key-derived key.
-CryptoJS is auto-downloaded once and served locally — no CDN needed after that.
+Two listeners share one app:
+  http://localhost:8000    this computer only, signed in automatically
+  https://<lan-ip>:8001    phones, only after Remote Control is turned on, paired
+                           with a one-time key shown on this computer
 
-Install deps:  pip install fastapi "uvicorn[standard]" cryptography
+Every /api route needs a bearer token. Because the token travels in a header
+rather than a cookie, other websites cannot forge requests. The local token is
+random per run and only handed to pages opened as localhost, which also defeats
+DNS rebinding. Anything Tier 2 or 3 still goes through the security broker.
 """
+from __future__ import annotations
 
 import asyncio
-import base64
-import hashlib
+import json
 import re
 import secrets
-import socket
 import string
 import time
 from pathlib import Path
+from typing import Any, Callable
 
-_DEPS_OK = False
-try:
-    from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request
-    from fastapi.responses import HTMLResponse, JSONResponse, FileResponse
-    import uvicorn
-    _DEPS_OK = True
-except ImportError:
-    pass
+import uvicorn
+from fastapi import Depends, FastAPI, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
-# python-multipart is required for file uploads — optional dependency
-_UPLOAD_OK = False
-try:
-    from fastapi import UploadFile, File as FastAPIFile
-    _UPLOAD_OK = True
-except Exception:
-    pass
+from dashboard.network import ensure_certificate, ensure_network_access, local_ip
+from memory.config_manager import load_api_keys, update_config
 
-BASE_DIR    = Path(__file__).resolve().parent.parent
-STATIC_DIR  = Path(__file__).parent / "static"
-PORT        = 8000
+BASE_DIR = Path(__file__).resolve().parent.parent
+STATIC_DIR = Path(__file__).parent / "static"
+UPLOADS_DIR = BASE_DIR / "uploads"
+PORT = 8000
+REMOTE_PORT = 8001
 MAX_UPLOAD_MB = 500
+LOGIN_ATTEMPTS, LOGIN_WINDOW = 8, 300
 
+_KEY_CHARS = [c for c in string.ascii_uppercase + string.digits if c not in "OIL01"]
+_LOCAL_HOSTS = {"localhost", "127.0.0.1", "[::1]"}
+_STATIC = {"mic.js": "text/javascript", "fonts/bricolage.woff2": "font/woff2", "fonts/instrument.woff2": "font/woff2",
+           "app.css": "text/css", "app.js": "text/javascript", "sw.js": "text/javascript",
+           "manifest.webmanifest": "application/manifest+json", "icon.svg": "image/svg+xml", "login.js": "text/javascript"}
+_CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+        "connect-src 'self' ws: wss:; media-src 'self' blob:; worker-src 'self' blob:; "
+        "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+# Settings the dashboard may read and change, with their type. Secrets are handled apart.
+_SETTINGS: dict[str, tuple[type, Any]] = {
+    "assistant_name": (str, "ROSE"), "user_name": (str, ""), "city": (str, ""), "mode": (str, ""),
+    "llm_provider": (str, "ollama"), "llm_url": (str, "http://localhost:11434"), "llm_model": (str, "llama3.2"),
+    "llm_context": (int, 8192), "embed_model": (str, ""), "image_url": (str, "http://127.0.0.1:7860"),
+    "tts_engine": (str, "kokoro"), "stt_model": (str, "base"), "wake_word_enabled": (bool, False),
+    "morning_brief_enabled": (bool, True), "proactive_enabled": (bool, True), "learning_enabled": (bool, True),
+}
+_CHOICES = {"mode": {"local", "gemini"}, "llm_provider": {"ollama", "openai"}, "tts_engine": {"kokoro", "edgetts", "off"},
+            "stt_model": {"tiny", "base", "small", "medium", "large-v3"}}
 
-def _make_uploads_dir() -> Path:
-    """Return (and create) the cross-platform uploads folder."""
-    for candidate in [
-        Path.home() / "Downloads" / "JARVIS Uploads",
-        Path.home() / "Documents" / "JARVIS Uploads",
-        BASE_DIR / "uploads",
-    ]:
-        try:
-            candidate.mkdir(parents=True, exist_ok=True)
-            return candidate
-        except Exception:
-            pass
-    return BASE_DIR / "uploads"
-
-
-UPLOADS_DIR = _make_uploads_dir()
-
-def _get_gemini_key() -> str | None:
-    try:
-        import json as _json
-        with open(BASE_DIR / "config" / "api_keys.json", "r", encoding="utf-8") as f:
-            return _json.load(f).get("gemini_api_key")
-    except Exception:
-        return None
-
-_KEY_CHARS = [c for c in (string.ascii_uppercase + string.digits)
-              if c not in ('O', 'I', 'L', '0', '1')]
-
-# ── AES-256-CBC ───────────────────────────────────────────────────────────────
-_AES_SALT = b'JARVIS-DASHBOARD-v1'
-
-
-def _derive_key(session_key: str) -> bytes:
-    """SHA-256(sessionKey‖salt) → 32-byte AES-256 key (microseconds, no PBKDF2 needed)."""
-    return hashlib.sha256(session_key.encode('utf-8') + _AES_SALT).digest()
-
-
-def _decrypt_cbc(aes_key: bytes, enc_b64: str) -> str:
-    """Decrypt base64(IV[16] ‖ ciphertext) with AES-256-CBC + PKCS7."""
-    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
-    from cryptography.hazmat.primitives import padding as sym_pad
-    raw      = base64.b64decode(enc_b64)
-    iv, ct   = raw[:16], raw[16:]
-    dec      = Cipher(algorithms.AES(aes_key), modes.CBC(iv)).decryptor()
-    padded   = dec.update(ct) + dec.finalize()
-    unpadder = sym_pad.PKCS7(128).unpadder()
-    return (unpadder.update(padded) + unpadder.finalize()).decode('utf-8')
-
-
-# ── CryptoJS (auto-download once, served locally) ─────────────────────────────
-_CRYPTOJS_CDN  = ("https://cdnjs.cloudflare.com/ajax/libs/"
-                  "crypto-js/4.2.0/crypto-js.min.js")
-_CRYPTOJS_FILE = STATIC_DIR / "crypto-js.min.js"
-
-
-def _ensure_network_access(port: int) -> None:
-    """Cross-platform, best-effort: open port in the OS firewall for LAN access.
-
-    Runs in a background thread — never blocks uvicorn startup.
-
-    Windows : writes a .bat file, runs it elevated via Windows ShellExecuteW
-              (native UAC dialog, guaranteed to appear). One-time setup.
-    macOS   : osascript admin dialog if the Application Firewall is on.
-    Linux   : pkexec GUI → sudo -n → prints manual command as fallback.
-    """
-    import sys, subprocess, os, tempfile, threading
-
-    # ── Windows ──────────────────────────────────────────────────────────────
-    if sys.platform == "win32":
-        import ctypes, time
-
-        port_rule = f"JARVIS Dashboard Port {port}"
-        prog_rule  = "JARVIS Dashboard Python"
-        py_exe     = sys.executable
-
-        def _netsh_rule_exists(name: str) -> bool:
-            try:
-                r = subprocess.run(
-                    ["netsh", "advfirewall", "firewall", "show", "rule", f"name={name}"],
-                    capture_output=True, text=True, timeout=5,
-                )
-                return r.returncode == 0 and "No rules match" not in r.stdout
-            except Exception:
-                return False
-
-        def _network_is_public() -> bool:
-            try:
-                r = subprocess.run(
-                    ["powershell", "-NoProfile", "-NonInteractive", "-Command",
-                     "(Get-NetConnectionProfile | "
-                     "Where-Object {$_.NetworkCategory -eq 'Public'} | "
-                     "Measure-Object).Count"],
-                    capture_output=True, text=True, timeout=6,
-                )
-                return r.stdout.strip() not in ("", "0")
-            except Exception:
-                return False
-
-        need_port    = not _netsh_rule_exists(port_rule)
-        need_prog    = not _netsh_rule_exists(prog_rule)
-        need_private = _network_is_public()
-
-        if not need_port and not need_prog and not need_private:
-            return  # already fully configured
-
-        # Build a .bat file — netsh + powershell, runs fast when elevated
-        bat_lines = ["@echo off"]
-        if need_private:
-            bat_lines.append(
-                'powershell -NoProfile -NonInteractive -Command "'
-                'Get-NetConnectionProfile | '
-                "Where-Object {$_.NetworkCategory -eq 'Public'} | "
-                'Set-NetConnectionProfile -NetworkCategory Private"'
-            )
-        if need_port:
-            bat_lines.append(
-                f'netsh advfirewall firewall add rule '
-                f'name="{port_rule}" protocol=TCP dir=in '
-                f'localport={port} action=allow'
-            )
-        if need_prog:
-            bat_lines.append(
-                f'netsh advfirewall firewall add rule '
-                f'name="{prog_rule}" dir=in action=allow '
-                f'program="{py_exe}" enable=yes'
-            )
-
-        bat_body = "\r\n".join(bat_lines) + "\r\n"
-        fd, bat_path = tempfile.mkstemp(suffix=".bat", prefix="jarvis_fw_")
-        try:
-            os.write(fd, bat_body.encode("mbcs"))   # Windows cmd.exe expects ANSI
-            os.close(fd)
-        except Exception:
-            try:
-                os.close(fd)
-            except Exception:
-                pass
-            return
-
-        # ── Try running directly (succeeds when already admin) ────────────────
-        try:
-            r = subprocess.run(
-                [bat_path], capture_output=True, timeout=8, shell=True
-            )
-            if r.returncode == 0:
-                print(f"[Dashboard] Firewall configured for port {port}.")
-                try:
-                    os.unlink(bat_path)
-                except Exception:
-                    pass
-                return
-        except Exception:
-            pass
-
-        # ── ShellExecuteW: native UAC elevation (most reliable on Windows) ────
-        # ShellExecuteW with verb "runas" always shows the UAC dialog regardless
-        # of UAC level settings. Non-blocking — uvicorn is already running.
-        print("[Dashboard] One-time network setup required.")
-        print("[Dashboard] >>> A Windows security dialog will appear — click 'Yes' <<<")
-        try:
-            ret = ctypes.windll.shell32.ShellExecuteW(
-                None,       # hwnd  (no parent window)
-                "runas",    # verb  (request elevation)
-                bat_path,   # file  (our .bat)
-                None,       # params
-                None,       # working dir
-                0,          # SW_HIDE (run without a visible cmd window)
-            )
-            if int(ret) > 32:
-                # ShellExecuteW returns immediately; bat finishes in ~1 second.
-                # Sleep briefly so the rules are in place before the first retry.
-                time.sleep(2)
-                print(f"[Dashboard] Network setup complete — port {port} is open.")
-                print("[Dashboard] Refresh your phone browser to connect.")
-            else:
-                print("[Dashboard] Setup was not allowed.")
-                print("[Dashboard] Phone connections may fail until JARVIS is run as Administrator.")
-        except Exception as e:
-            print(f"[Dashboard] Firewall setup error: {e}")
-        finally:
-            # Cleanup after the bat has had time to run
-            def _cleanup(path: str) -> None:
-                time.sleep(5)
-                try:
-                    os.unlink(path)
-                except Exception:
-                    pass
-            threading.Thread(target=_cleanup, args=(bat_path,), daemon=True).start()
-        return
-
-    # ── macOS ─────────────────────────────────────────────────────────────────
-    if sys.platform == "darwin":
-        fw_ctl = "/usr/libexec/ApplicationFirewall/socketfilterfw"
-        try:
-            r = subprocess.run(
-                [fw_ctl, "--getglobalstate"], capture_output=True, text=True, timeout=5,
-            )
-            if "disabled" in r.stdout.lower():
-                return  # firewall off — nothing to do
-
-            py = sys.executable
-            listed = subprocess.run(
-                [fw_ctl, "--listapps"], capture_output=True, text=True, timeout=5,
-            )
-            if py in listed.stdout:
-                return  # already allowed
-
-            print("[Dashboard] One-time network setup — enter your password in the macOS dialog.")
-            subprocess.run(
-                ["osascript", "-e",
-                 f'do shell script "{fw_ctl} --add {py} && {fw_ctl} --unblockapp {py}"'
-                 f' with administrator privileges'],
-                timeout=60,
-            )
-        except Exception:
-            pass  # macOS firewall is off by default — silent failure is fine
-        return
-
-    # ── Linux ─────────────────────────────────────────────────────────────────
-    def _privileged(cmd: list[str]) -> bool:
-        for prefix in (["pkexec"], ["sudo", "-n"]):
-            try:
-                r = subprocess.run(prefix + cmd, capture_output=True, timeout=30)
-                if r.returncode == 0:
-                    return True
-            except Exception:
-                pass
-        return False
-
-    try:  # ufw
-        r = subprocess.run(["ufw", "status"], capture_output=True, text=True, timeout=5)
-        if "active" in r.stdout.lower():
-            if _privileged(["ufw", "allow", f"{port}/tcp"]):
-                print(f"[Dashboard] ufw: port {port} allowed.")
-            else:
-                print(f"[Dashboard] Run manually:  sudo ufw allow {port}/tcp")
-            return
-    except FileNotFoundError:
-        pass
-
-    try:  # firewalld
-        r = subprocess.run(
-            ["firewall-cmd", "--state"], capture_output=True, text=True, timeout=5,
-        )
-        if "running" in r.stdout.lower():
-            ok = (_privileged(["firewall-cmd", "--add-port", f"{port}/tcp", "--permanent"])
-                  and _privileged(["firewall-cmd", "--reload"]))
-            if ok:
-                print(f"[Dashboard] firewalld: port {port} allowed.")
-            else:
-                print(f"[Dashboard] Run manually:  sudo firewall-cmd --add-port={port}/tcp --permanent && sudo firewall-cmd --reload")
-            return
-    except FileNotFoundError:
-        pass
-
-    try:  # iptables (not persistent but works until reboot)
-        r = subprocess.run(["iptables", "-L", "INPUT", "-n"], capture_output=True, timeout=5)
-        if r.returncode == 0:
-            if _privileged(["iptables", "-A", "INPUT", "-p", "tcp", "--dport", str(port), "-j", "ACCEPT"]):
-                print(f"[Dashboard] iptables: port {port} opened.")
-            else:
-                print(f"[Dashboard] Run manually:  sudo iptables -A INPUT -p tcp --dport {port} -j ACCEPT")
-    except FileNotFoundError:
-        pass  # no iptables means firewall is probably off — nothing to do
-
-
-def _ensure_crypto_js() -> None:
-    if _CRYPTOJS_FILE.exists():
-        return
-    try:
-        import urllib.request
-        print("[Dashboard] Downloading CryptoJS (one-time setup)…")
-        urllib.request.urlretrieve(_CRYPTOJS_CDN, str(_CRYPTOJS_FILE))
-        print("[Dashboard] CryptoJS cached — will serve locally from now on.")
-    except Exception as e:
-        print(f"[Dashboard] CryptoJS download failed: {e}")
-        print(f"[Dashboard] Encryption will fall back to CDN load on client.")
-
-
-_ensure_crypto_js()
-
-
-# ── helpers ───────────────────────────────────────────────────────────────────
-
-def _local_ip() -> str:
-    """Return the best LAN-facing IPv4 address, no internet required."""
-    # Method 1: route trick (fast, works when internet is available)
-    for probe in ("8.8.8.8", "1.1.1.1", "192.168.1.1"):
-        try:
-            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            s.settimeout(0.5)
-            s.connect((probe, 80))
-            ip = s.getsockname()[0]
-            s.close()
-            if not ip.startswith("127."):
-                return ip
-        except Exception:
-            pass
-
-    # Method 2: hostname resolution (works offline on most systems)
-    try:
-        ip = socket.gethostbyname(socket.gethostname())
-        if not ip.startswith("127."):
-            return ip
-    except Exception:
-        pass
-
-    # Method 3: enumerate all interfaces (fully offline, no external deps)
-    try:
-        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-            ip = info[4][0]
-            if not ip.startswith("127.") and not ip.startswith("169.254."):
-                return ip
-    except Exception:
-        pass
-
-    return "127.0.0.1"
-
-
-def _read(name: str) -> str:
-    return (STATIC_DIR / name).read_text(encoding="utf-8")
-
-
-# ── DashboardServer ───────────────────────────────────────────────────────────
 
 class DashboardServer:
-
-    def __init__(self):
-        self._ip                          = _local_ip()
-        self._tokens: set[str]            = set()
-        self._token_keys: dict[str, str]  = {}   # auth_token → session_key
-        self._aes_cache:  dict[str, bytes]= {}   # session_key → AES bytes
-        self._clients: set[WebSocket]     = set()
-        self._history: list[dict]         = []
-        self._command_queue               = asyncio.Queue()
-        self._wake_callback               = None
-        self._connect_callback            = None
+    def __init__(self, dispatcher: Any = None) -> None:
+        if dispatcher is None:
+            from core.tool_dispatcher import ToolDispatcher
+            dispatcher = ToolDispatcher()
+        self._dispatcher = dispatcher
+        self._ip = local_ip()
+        self._local_token = secrets.token_urlsafe(32)
+        self._tokens: set[str] = {self._local_token}
+        self._devices: dict[str, set[str]] = {}      # paired device token -> its session tokens
         self._pending_keys: dict[str, float] = {}
-        self._device_sessions: dict[str, dict] = {}  # device_token → {session_key}
-        self._phone_audio_queue: asyncio.Queue    = asyncio.Queue(maxsize=200)
-        self._uploads_dir                 = UPLOADS_DIR
-        self._login_html                  = _read("login.html")
-        self._app_html                    = _read("app.html")
-        self.app                          = self._build_app()
+        self._failures: dict[str, list[float]] = {}
+        self._clients: dict[WebSocket, str] = {}
+        self._history: list[dict[str, Any]] = []
+        self._command_queue: asyncio.Queue[str] = asyncio.Queue()
+        self._phone_audio_queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=200)
+        self._connect_callback: Callable[[], None] | None = None
+        self._reset_callback: Callable[[], None] | None = None
+        self._remote: uvicorn.Server | None = None
+        self._remote_task: asyncio.Task | None = None
+        self._jobs: set[asyncio.Task] = set()
+        self.app = self._build_app()
 
-    # ── one-time key management ───────────────────────────────────────────
+    # ── Used by main.py ──────────────────────────────────────────────────────
 
     def new_key(self, expiry_secs: int = 600) -> str:
         now = time.time()
         self._pending_keys = {k: v for k, v in self._pending_keys.items() if v > now}
-        key = ''.join(secrets.choice(_KEY_CHARS) for _ in range(6))
+        key = "".join(secrets.choice(_KEY_CHARS) for _ in range(8))
         self._pending_keys[key] = now + expiry_secs
         return key
 
-    @staticmethod
-    def _ssl_enabled() -> bool:
-        # Default to plain HTTP so http://localhost:8000 connects cleanly without certificate rejection
-        return False
-
     def get_url(self) -> str:
-        proto = "https" if self._ssl_enabled() else "http"
-        return f"{proto}://{self._ip}:{PORT}"
+        return f"https://{self._ip}:{REMOTE_PORT}"
 
     def get_manual_url(self) -> str:
-        """URL for manual browser entry. When HTTPS active, points to alias port (also HTTPS)."""
-        if self._ssl_enabled():
-            return f"{self._ip}:{PORT + 1}"
-        return f"{self._ip}:{PORT}"
+        return f"{self._ip}:{REMOTE_PORT}"
 
-    def _aes_key(self, session_key: str) -> bytes:
-        if session_key not in self._aes_cache:
-            self._aes_cache[session_key] = _derive_key(session_key)
-        return self._aes_cache[session_key]
-
-    def _decrypt(self, token: str, enc_b64: str) -> str | None:
-        sk = self._token_keys.get(token)
-        if not sk:
-            return None
-        try:
-            return _decrypt_cbc(self._aes_key(sk), enc_b64)
-        except Exception:
-            return None
-
-    # ── callbacks ────────────────────────────────────────────────────────
-
-    def set_wake_callback(self, fn) -> None:
-        self._wake_callback = fn
-
-    def set_connect_callback(self, fn) -> None:
+    def set_connect_callback(self, fn: Callable[[], None]) -> None:
         self._connect_callback = fn
 
-    # ── broadcast ────────────────────────────────────────────────────────
+    def set_reset_callback(self, fn: Callable[[], None]) -> None:
+        self._reset_callback = fn
 
-    async def broadcast(self, msg: dict) -> None:
-        self._history.append(msg)
-        if len(self._history) > 300:
-            self._history = self._history[-300:]
-        dead: set[WebSocket] = set()
+    async def broadcast(self, msg: dict[str, Any]) -> None:
+        if msg.get("type") in ("log", "learned"):
+            self._history = [*self._history, msg][-200:]
         for ws in list(self._clients):
             try:
                 await ws.send_json(msg)
             except Exception:
-                dead.add(ws)
-        self._clients -= dead
+                self._clients.pop(ws, None)
 
-    # ── FastAPI app ───────────────────────────────────────────────────────
+    # ── Sessions ─────────────────────────────────────────────────────────────
 
-    def _build_app(self) -> "FastAPI":
-        app = FastAPI(docs_url=None, redoc_url=None)
+    @staticmethod
+    def _is_local(req: Request) -> bool:
+        host = req.headers.get("host", "").rsplit(":", 1)[0].lower()
+        return bool(req.client) and req.client.host in ("127.0.0.1", "::1") and host in _LOCAL_HOSTS
 
-        def _auth(req: Request) -> bool:
-            tok = req.headers.get("authorization", "").removeprefix("Bearer ").strip()
-            return bool(tok) and tok in self._tokens
+    def _valid(self, token: str) -> bool:
+        return bool(token) and any(secrets.compare_digest(token.encode(), t.encode()) for t in self._tokens)
 
-        # serve CryptoJS from local cache, fallback to CDN redirect
-        @app.get("/static/crypto.js")
-        async def serve_crypto():
-            if _CRYPTOJS_FILE.exists():
-                return FileResponse(str(_CRYPTOJS_FILE),
-                                    media_type="application/javascript")
-            from fastapi.responses import RedirectResponse
-            return RedirectResponse(_CRYPTOJS_CDN)
+    def _throttle(self, req: Request) -> None:
+        who, now = req.client.host if req.client else "?", time.time()
+        recent = [t for t in self._failures.get(who, []) if now - t < LOGIN_WINDOW]
+        self._failures[who] = recent
+        if len(recent) >= LOGIN_ATTEMPTS:
+            raise HTTPException(429, "Too many attempts. Wait five minutes.")
 
-        @app.get("/login", response_class=HTMLResponse)
-        async def login_page():
-            return HTMLResponse(self._login_html)
+    def _pair(self, req: Request, key: str) -> dict[str, str] | None:
+        """Exchange a one-time key for a session and a device token."""
+        self._throttle(req)
+        if self._pending_keys.pop(key.strip().upper(), 0) <= time.time():
+            self._failures.setdefault(req.client.host if req.client else "?", []).append(time.time())
+            return None
+        session, device = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+        self._tokens.add(session)
+        self._devices[device] = {session}
+        if self._connect_callback:
+            self._connect_callback()
+        return {"token": session, "device_token": device}
 
-        @app.get("/", response_class=HTMLResponse)
-        async def index(req: Request):
-            client_host = req.client.host if req.client else "127.0.0.1"
-            is_local = client_host in ("127.0.0.1", "localhost", "::1")
-            
-            local_tok = "local_dev_session"
-            self._tokens.add(local_tok)
-            self._token_keys[local_tok] = "LOCAL-SESSION"
+    # ── App ──────────────────────────────────────────────────────────────────
 
-            html = (self._app_html
-                    .replace("__IP__", self._ip)
-                    .replace("__PORT__", str(PORT))
-                    .replace("__LOCAL_TOKEN__", local_tok if is_local else ""))
+    def _build_app(self) -> FastAPI:
+        app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+        dispatcher = self._dispatcher
+
+        @app.middleware("http")
+        async def _headers(req: Request, call_next: Callable) -> Any:
+            res = await call_next(req)
+            res.headers.update({"Content-Security-Policy": _CSP, "X-Content-Type-Options": "nosniff",
+                                "Referrer-Policy": "no-referrer", "Cache-Control": "no-store"})
+            return res
+
+        @app.exception_handler(HTTPException)
+        async def _http_error(_: Request, exc: HTTPException) -> JSONResponse:
+            return JSONResponse({"ok": False, "error": exc.detail}, status_code=exc.status_code)
+
+        @app.exception_handler(Exception)
+        async def _error(_: Request, exc: Exception) -> JSONResponse:
+            print(f"[Dashboard] {type(exc).__name__}: {exc}")
+            return JSONResponse({"ok": False, "error": "Something went wrong. Check the ROSE console."}, status_code=500)
+
+        def auth(req: Request) -> str:
+            token = req.headers.get("authorization", "").removeprefix("Bearer ").strip()
+            if not self._valid(token):
+                raise HTTPException(401, "Please sign in again.")
+            return token
+
+        async def body(req: Request) -> dict[str, Any]:
+            try:
+                data = json.loads(await req.body() or b"{}")
+            except ValueError:
+                raise HTTPException(400, "The request was not valid JSON.") from None
+            if not isinstance(data, dict):
+                raise HTTPException(400, "Expected a JSON object.")
+            return data
+
+        async def tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
+            """Run a tool like the model would: same tiers, same approvals."""
+            def call() -> tuple[str, str]:
+                return dispatcher.run(name, args), dispatcher.last_status
+            message, status = await asyncio.to_thread(call)
+            if status == "pending":
+                message = "Waiting for your approval."
+            return {"ok": status in ("ok", "pending"), "status": status, "message": message,
+                    **({"error": message} if status == "error" else {})}
+
+        api = [Depends(auth)]
+
+        # Pages
+        def page(name: str, **values: str) -> HTMLResponse:
+            html = (STATIC_DIR / name).read_text(encoding="utf-8")
+            for key, value in values.items():
+                html = html.replace(f"__{key}__", value)
             return HTMLResponse(html)
 
-        @app.post("/login")
-        async def login(req: Request):
-            body    = await req.json()
-            entered = str(body.get("pin", "")).strip().upper()
-            now     = time.time()
-            if entered in self._pending_keys and self._pending_keys[entered] > now:
-                del self._pending_keys[entered]          # one-time use
-                tok = secrets.token_urlsafe(32)
-                self._tokens.add(tok)
-                self._token_keys[tok] = entered
-                self._aes_key(entered)                   # pre-derive & cache
-                if self._connect_callback:
-                    self._connect_callback()
-                asyncio.create_task(self.broadcast(
-                    {"type": "sys", "text": "Remote connection established."}
-                ))
-                # Bearer token in response body — no cookies needed (works on any browser/HTTP)
-                return JSONResponse({"ok": True, "token": tok})
-            return JSONResponse({"ok": False, "error": "Invalid or expired key"},
-                                status_code=401)
+        @app.get("/")
+        async def index(req: Request) -> HTMLResponse:
+            return page("app.html", LOCAL_TOKEN=self._local_token if self._is_local(req) else "")
+
+        @app.get("/login")
+        async def login_page() -> HTMLResponse:
+            return page("login.html")
 
         @app.get("/auto-login")
-        async def auto_login(key: str = ""):
-            """QR code target — validates one-time key, creates session, redirects phone."""
-            now = time.time()
-            if not key or key not in self._pending_keys or self._pending_keys[key] <= now:
-                return HTMLResponse("""<!DOCTYPE html>
-<html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width">
-<style>
-  body{background:#07090f;color:#dde3ed;font-family:sans-serif;
-       display:flex;align-items:center;justify-content:center;height:100vh;margin:0;text-align:center}
-  h2{color:#f87171;margin-bottom:12px}p{color:#5e6a7e;font-size:14px}
-</style></head>
-<body><div><h2>Link Expired</h2>
-<p>Press <strong style="color:#dde3ed">Remote Control</strong> in JARVIS to get a new QR code.</p>
-</div></body></html>""")
+        async def auto_login() -> HTMLResponse:
+            return page("login.html")   # login.js reads the key from the address
 
-            del self._pending_keys[key]
-            tok     = secrets.token_urlsafe(32)
-            dev_tok = secrets.token_urlsafe(32)
-            self._tokens.add(tok)
-            self._token_keys[tok] = key
-            self._aes_key(key)
-            self._device_sessions[dev_tok] = {"session_key": key}
+        @app.get("/static/{name:path}")
+        async def static_file(name: str) -> FileResponse:
+            if name not in _STATIC:
+                raise HTTPException(404, "Not found")
+            return FileResponse(STATIC_DIR / name, media_type=_STATIC[name])
 
-            if self._connect_callback:
-                self._connect_callback()
-            asyncio.create_task(self.broadcast(
-                {"type": "sys", "text": "Remote connection established via QR code."}
-            ))
+        @app.get("/sw.js")
+        async def service_worker() -> FileResponse:
+            return FileResponse(STATIC_DIR / "sw.js", media_type="text/javascript")
 
-            return HTMLResponse(f"""<!DOCTYPE html>
-<html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width">
-<style>
-  body{{background:#07090f;color:#dde3ed;font-family:sans-serif;
-       display:flex;align-items:center;justify-content:center;height:100vh;margin:0;text-align:center}}
-  p{{color:#5e6a7e;font-size:14px}}
-</style></head>
-<body>
-<script>
-  sessionStorage.setItem('jarvis_token','{tok}');
-  sessionStorage.setItem('jarvis_key','{key}');
-  localStorage.setItem('jarvis_device_token','{dev_tok}');
-  setTimeout(function(){{location.replace('/')}},400);
-</script>
-<p>Connecting to JARVIS…</p>
-</body></html>""")
+        # Signing in
+        @app.post("/login")
+        async def login(req: Request, data: dict = Depends(body)) -> dict:
+            pair = self._pair(req, str(data.get("pin", "")))
+            if not pair:
+                raise HTTPException(401, "That key is wrong or has expired.")
+            return {"ok": True, **pair}
 
         @app.post("/api/device-login")
-        async def device_login_ep(req: Request):
-            """Return a fresh auth token for a previously paired device token."""
-            try:
-                body = await req.json()
-            except Exception:
-                return JSONResponse({"ok": False}, status_code=400)
-            dev_tok = (body.get("device_token") or "").strip()
-            if not dev_tok or dev_tok not in self._device_sessions:
-                return JSONResponse({"ok": False}, status_code=401)
-            session_key = self._device_sessions[dev_tok]["session_key"]
-            tok = secrets.token_urlsafe(32)
-            self._tokens.add(tok)
-            self._token_keys[tok] = session_key
-            self._aes_key(session_key)
-            if self._connect_callback:
-                self._connect_callback()
-            asyncio.create_task(self.broadcast(
-                {"type": "sys", "text": "Known device reconnected automatically."}
-            ))
-            return JSONResponse({"ok": True, "token": tok, "key": session_key})
+        async def device_login(req: Request, data: dict = Depends(body)) -> dict:
+            self._throttle(req)
+            device = str(data.get("device_token", ""))
+            if device not in self._devices:
+                raise HTTPException(401, "This device is not paired any more.")
+            session = secrets.token_urlsafe(32)
+            self._tokens.add(session)
+            self._devices[device].add(session)
+            return {"ok": True, "token": session}
 
-        @app.post("/api/revoke-devices")
-        async def revoke_devices(req: Request):
-            """Invalidate all persistent device tokens (admin action)."""
-            if not _auth(req):
-                return JSONResponse({"error": "Unauthorized"}, status_code=401)
-            count = len(self._device_sessions)
-            self._device_sessions.clear()
-            return JSONResponse({"ok": True, "revoked": count})
+        @app.post("/api/revoke-devices", dependencies=api)
+        async def revoke_devices() -> dict:
+            count = len(self._devices)
+            gone = set().union(*self._devices.values()) if self._devices else set()
+            self._tokens -= gone
+            self._devices.clear()
+            for ws, token in list(self._clients.items()):
+                if token in gone:
+                    self._clients.pop(ws, None)
+                    await ws.close(code=4001)
+            return {"ok": True, "revoked": count}
 
-        @app.post("/api/command")
-        async def command(req: Request):
-            if not _auth(req):
-                return JSONResponse({"error": "Unauthorized"}, status_code=401)
-            body  = await req.json()
-            token = req.headers.get("authorization", "").removeprefix("Bearer ").strip()
-            enc   = body.get("enc", "")
-            if enc:
-                text = self._decrypt(token, enc)
-                if text is None:
-                    return JSONResponse({"error": "Decryption failed"}, status_code=400)
-            else:
-                text = (body.get("text") or "").strip()
+        @app.post("/api/remote", dependencies=api)
+        async def remote(req: Request) -> dict:
+            if not self._is_local(req):
+                raise HTTPException(403, "Turn this on from the computer ROSE runs on.")
+            await self.enable_remote()
+            key = self.new_key()
+            url = f"{self.get_url()}/auto-login#{key}"
+            return {"ok": True, "url": self.get_url(), "key": key, "qr": _qr_svg(url)}
+
+        # Conversation
+        @app.post("/api/command", dependencies=api)
+        async def command(data: dict = Depends(body)) -> dict:
+            text = str(data.get("text", "")).strip()
             if text:
-                await self._command_queue.put(text)
-                if self._wake_callback:
-                    self._wake_callback()
-            return JSONResponse({"ok": True})
+                await self._command_queue.put(text[:20_000])
+            return {"ok": bool(text)}
 
-        @app.post("/api/wake")
-        async def wake_ep(req: Request):
-            if not _auth(req):
-                return JSONResponse({"error": "Unauthorized"}, status_code=401)
-            if self._wake_callback:
-                self._wake_callback()
-            return JSONResponse({"ok": True})
+        @app.post("/api/conversation/reset", dependencies=api)
+        async def reset() -> dict:
+            self._history.clear()
+            if self._reset_callback:
+                self._reset_callback()
+            await self.broadcast({"type": "reset"})
+            return {"ok": True}
 
-        # ── Phone mic real-time audio → Gemini Live ──────────────────────────
+        @app.get("/api/overview", dependencies=api)
+        async def overview() -> dict:
+            from actions.security_broker import get_security_broker
+            from core.llm_client import get_llm_provider, get_llm_settings
+            from memory.config_manager import get_mode
 
-        @app.websocket("/ws/phone-audio")
-        async def phone_audio_ws(websocket: WebSocket, token: str = ""):
-            tok = token.strip()
-            if not tok or tok not in self._tokens:
-                await websocket.close(code=4001)
-                return
-            await websocket.accept()
-            asyncio.create_task(self.broadcast(
-                {"type": "sys", "text": "Phone microphone live."}
-            ))
-            try:
-                while True:
-                    data = await websocket.receive_bytes()
-                    try:
-                        self._phone_audio_queue.put_nowait(
-                            {"data": data, "mime_type": "audio/pcm"}
-                        )
-                    except asyncio.QueueFull:
-                        pass  # drop frame rather than block
-            except WebSocketDisconnect:
-                pass
-            finally:
-                asyncio.create_task(self.broadcast(
-                    {"type": "sys", "text": "Phone microphone stopped."}
-                ))
-
-        # ── File sharing ──────────────────────────────────────────────────────
-
-        def _safe_filename(raw: str) -> str:
-            name = Path(raw).name                          # strip path components
-            name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', name).strip(". ")
-            return name or "upload"
-
-        if _UPLOAD_OK:
-            @app.post("/api/upload")
-            async def upload_file(req: Request, file: UploadFile = FastAPIFile(...)):
-                if not _auth(req):
-                    return JSONResponse({"error": "Unauthorized"}, status_code=401)
-
-                safe = _safe_filename(file.filename or "upload")
-                dest = self._uploads_dir / safe
-                stem, suffix = Path(safe).stem, Path(safe).suffix
-                counter = 1
-                while dest.exists():
-                    dest = self._uploads_dir / f"{stem}_{counter}{suffix}"
-                    counter += 1
-
-                size = 0
-                max_bytes = MAX_UPLOAD_MB * 1024 * 1024
+            def collect() -> dict:
+                import psutil
+                import requests
+                url, model = get_llm_settings()
+                path = "/api/tags" if get_llm_provider() == "ollama" else "/v1/models"
                 try:
-                    with open(dest, "wb") as fout:
-                        while True:
-                            chunk = await file.read(65536)
-                            if not chunk:
-                                break
-                            size += len(chunk)
-                            if size > max_bytes:
-                                fout.close()
-                                dest.unlink(missing_ok=True)
-                                return JSONResponse(
-                                    {"error": f"File too large (max {MAX_UPLOAD_MB} MB)"},
-                                    status_code=413,
-                                )
-                            fout.write(chunk)
-                except Exception as exc:
-                    try:
-                        dest.unlink(missing_ok=True)
-                    except Exception:
-                        pass
-                    return JSONResponse({"error": str(exc)}, status_code=500)
+                    data = requests.get(url + path, timeout=2).json()
+                    models = [m.get("name") or m.get("id") for m in data.get("models") or data.get("data") or []]
+                    online = True
+                except Exception:
+                    models, online = [], False
+                return {"mode": get_mode(), "model": model, "model_online": online, "models": models,
+                        "cpu": psutil.cpu_percent(interval=0.1), "ram": psutil.virtual_memory().percent,
+                        "disk": psutil.disk_usage(str(BASE_DIR)).percent}
+            return {**await asyncio.to_thread(collect), "pending": len(get_security_broker().get_pending_approvals()),
+                    "assistant_name": load_api_keys().get("assistant_name") or "ROSE"}
 
-                asyncio.create_task(self.broadcast({
-                    "type": "file_received",
-                    "name": dest.name,
-                    "size": size,
-                    "saved_to": str(self._uploads_dir),
-                }))
-                return JSONResponse({"ok": True, "name": dest.name, "size": size})
-        else:
-            @app.post("/api/upload")
-            async def upload_unavailable(req: Request):
-                return JSONResponse(
-                    {"error": "File uploads require: pip install python-multipart"},
-                    status_code=503,
-                )
+        # Files
+        @app.post("/api/upload", dependencies=api)
+        async def upload(file: UploadFile) -> dict:
+            UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+            safe = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", Path(file.filename or "upload").name).strip(". ") or "upload"
+            dest, n = UPLOADS_DIR / safe, 1
+            while dest.exists():
+                dest, n = UPLOADS_DIR / f"{Path(safe).stem}_{n}{Path(safe).suffix}", n + 1
+            size = 0
+            with open(dest, "wb") as out:
+                while chunk := await file.read(1 << 20):
+                    size += len(chunk)
+                    if size > MAX_UPLOAD_MB << 20:
+                        break
+                    await asyncio.to_thread(out.write, chunk)
+            if size > MAX_UPLOAD_MB << 20:
+                dest.unlink(missing_ok=True)
+                raise HTTPException(413, f"Files can be up to {MAX_UPLOAD_MB} MB.")
+            return {"ok": True, "name": dest.name, "size": size, "path": str(dest)}
 
-        @app.get("/api/files")
-        async def list_files(req: Request):
-            if not _auth(req):
-                return JSONResponse({"error": "Unauthorized"}, status_code=401)
-            files = []
-            try:
-                for f in sorted(
-                    (p for p in self._uploads_dir.iterdir() if p.is_file()),
-                    key=lambda p: p.stat().st_mtime,
-                    reverse=True,
-                ):
-                    files.append({"name": f.name, "size": f.stat().st_size})
-            except Exception:
-                pass
-            return JSONResponse({"files": files})
+        @app.get("/api/files", dependencies=api)
+        async def files() -> dict:
+            found = [p for p in UPLOADS_DIR.iterdir() if p.is_file()] if UPLOADS_DIR.is_dir() else []
+            found.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+            return {"files": [{"name": p.name, "size": p.stat().st_size} for p in found]}
 
-        @app.get("/uploads/{filename}")
-        async def download_file(filename: str, token: str = ""):
-            # Auth via query param — browser <a download> can't send custom headers
-            tok = token.strip()
-            if not tok or tok not in self._tokens:
-                return JSONResponse({"error": "Unauthorized"}, status_code=401)
-            safe = re.sub(r'[/\\]', '', filename)
-            path = self._uploads_dir / safe
-            if not path.exists() or not path.is_file():
-                return JSONResponse({"error": "Not found"}, status_code=404)
-            return FileResponse(str(path), filename=safe)
+        @app.get("/uploads/{name}", dependencies=api)
+        async def download(name: str) -> FileResponse:
+            path = (UPLOADS_DIR / name).resolve()
+            if path.parent != UPLOADS_DIR.resolve() or not path.is_file():
+                raise HTTPException(404, "Not found")
+            return FileResponse(path, filename=path.name)
 
-        # ── AI Model Telemetry API ───────────────────────────────────────────
-        @app.get("/api/model_telemetry")
-        async def api_model_telemetry(req: Request, timeframe: str = "ALL"):
-            if not _auth(req):
-                return JSONResponse({"error": "Unauthorized"}, status_code=401)
-            from core.model_telemetry import get_model_telemetry
-            return JSONResponse(get_model_telemetry().get_telemetry_summary(timeframe))
+        # Approvals
+        @app.get("/api/security/pending", dependencies=api)
+        async def pending() -> dict:
+            from actions.security_broker import get_security_broker
+            return {"pending": get_security_broker().get_pending_approvals()}
 
-        # ── Skills API ────────────────────────────────────────────────────────
-        @app.get("/api/skills")
-        async def api_skills(req: Request):
-            if not _auth(req):
-                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        @app.get("/api/security/audit", dependencies=api)
+        async def audit() -> dict:
+            from actions.security_broker import get_security_broker
+            return {"log": get_security_broker().get_audit_log(100)[::-1]}
+
+        @app.post("/api/security/{decision}", dependencies=api)
+        async def decide(decision: str, data: dict = Depends(body)) -> dict:
+            from actions.security_broker import get_security_broker
+            broker, action_id = get_security_broker(), str(data.get("action_id", ""))
+            if decision == "reject":
+                return broker.reject_action(action_id, "dashboard")
+            if decision != "approve":
+                raise HTTPException(404, "Not found")
+            if not any(e["id"] == action_id for e in broker.get_pending_approvals()):
+                return {"ok": False, "error": "That action expired or was already handled."}
+            # It may run for minutes; the result arrives over the websocket.
+            job = asyncio.create_task(asyncio.to_thread(broker.approve_action, action_id, "dashboard"))
+            self._jobs.add(job)
+            job.add_done_callback(self._jobs.discard)
+            return {"ok": True, "message": "Approved. Running now."}
+
+        # Skills and learning
+        @app.get("/api/skills", dependencies=api)
+        async def skills() -> dict:
+            from core.agent_skills import list_agent_skills
             from skills.manager import list_skills
-            return JSONResponse({"skills": list_skills()})
+            return {"skills": await asyncio.to_thread(list_skills), "agent_skills": list_agent_skills()}
 
-        @app.post("/api/skills/install")
-        async def api_skills_install(req: Request):
-            if not _auth(req):
-                return JSONResponse({"error": "Unauthorized"}, status_code=401)
-            body = await req.json()
-            source = body.get("source", "").strip()
-            name = body.get("name", "").strip() or None
-            if not source:
-                return JSONResponse({"error": "Source URL/path required"}, status_code=400)
-            from skills.manager import install_skill
-            res = install_skill(source, name)
-            return JSONResponse({"ok": True, "message": res})
+        @app.post("/api/skills/toggle", dependencies=api)
+        async def skill_toggle(data: dict = Depends(body)) -> dict:
+            from skills.manager import disable_skill, enable_skill
+            fn = enable_skill if data.get("enabled", True) else disable_skill
+            return {"ok": True, "message": fn(str(data.get("id", "")))}
 
-        @app.post("/api/skills/toggle")
-        async def api_skills_toggle(req: Request):
-            if not _auth(req):
-                return JSONResponse({"error": "Unauthorized"}, status_code=401)
-            body = await req.json()
-            skill_id = body.get("id", "").strip()
-            enabled = bool(body.get("enabled", True))
-            from skills.manager import enable_skill, disable_skill
-            res = enable_skill(skill_id) if enabled else disable_skill(skill_id)
-            return JSONResponse({"ok": True, "message": res})
+        @app.post("/api/skills/execute", dependencies=api)
+        async def skill_execute(data: dict = Depends(body)) -> dict:
+            return await tool("run_skill", {"skill": str(data.get("id", "")), "arguments": data.get("params") or {}})
 
-        @app.post("/api/skills/execute")
-        async def api_skills_execute(req: Request):
-            if not _auth(req):
-                return JSONResponse({"error": "Unauthorized"}, status_code=401)
-            body = await req.json()
-            skill_id = body.get("id", "").strip()
-            params = body.get("params", {})
-            from skills.manager import execute_skill
-            res = execute_skill(skill_id, **params)
-            return JSONResponse({"ok": True, "result": res})
+        @app.post("/api/skills/install", dependencies=api)
+        async def skill_install(data: dict = Depends(body)) -> dict:
+            if not str(data.get("source", "")).strip():
+                raise HTTPException(400, "Enter a link or file path.")
+            return await tool("install_skill", {"source": str(data["source"]).strip(), "name": data.get("name") or ""})
 
-        # ── Scheduler API ─────────────────────────────────────────────────────
-        @app.get("/api/scheduler/tasks")
-        async def api_scheduler_tasks(req: Request):
-            if not _auth(req):
-                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        @app.post("/api/skills/learn", dependencies=api)
+        async def skill_learn(data: dict = Depends(body)) -> dict:
+            if not str(data.get("task_description", "")).strip():
+                raise HTTPException(400, "Describe what the skill should do.")
+            return await tool("learn_skill", {k: str(data.get(k, "")) for k in ("task_name", "task_description")})
+
+        @app.post("/api/agent-skills", dependencies=api)
+        async def agent_skill_save(data: dict = Depends(body)) -> dict:
+            from core.agent_skills import save_skill
+            try:   # written by the user themselves, so no approval step
+                return {"ok": True, "name": save_skill(data.get("name", ""), data.get("description", ""), data.get("instructions", ""))}
+            except ValueError as e:
+                raise HTTPException(400, f"Not saved: {e}.") from None
+
+        @app.delete("/api/agent-skills/{name}", dependencies=api)
+        async def agent_skill_delete(name: str) -> dict:
+            from core.agent_skills import delete_skill
+            return {"ok": delete_skill(name)}
+
+        @app.get("/api/learning", dependencies=api)
+        async def learning_get() -> dict:
+            from core.learning import list_lessons, tool_experience
+            return {"lessons": list_lessons()[::-1], "tools": tool_experience()}
+
+        @app.post("/api/learning", dependencies=api)
+        async def learning_add(data: dict = Depends(body)) -> dict:
+            from core.learning import add_lesson
+            return {"ok": add_lesson(str(data.get("text", ""))) is not None}
+
+        @app.delete("/api/learning/{lesson_id}", dependencies=api)
+        async def learning_delete(lesson_id: str) -> dict:
+            from core.learning import delete_lesson
+            return {"ok": delete_lesson(lesson_id)}
+
+        # Automations
+        @app.get("/api/scheduler/tasks", dependencies=api)
+        async def tasks() -> dict:
             from actions.task_scheduler import get_scheduler
-            return JSONResponse({"tasks": get_scheduler().list_tasks()})
+            return {"tasks": get_scheduler().list_tasks()}
 
-        @app.post("/api/scheduler/tasks")
-        async def api_scheduler_add(req: Request):
-            if not _auth(req):
-                return JSONResponse({"error": "Unauthorized"}, status_code=401)
-            body = await req.json()
-            prompt = body.get("prompt", "").strip()
-            stype = body.get("schedule_type", "interval")
-            sval = str(body.get("schedule_value", "3600"))
-            if not prompt:
-                return JSONResponse({"error": "Prompt required"}, status_code=400)
+        @app.post("/api/scheduler/tasks", dependencies=api)
+        async def task_add(data: dict = Depends(body)) -> dict:
             from actions.task_scheduler import get_scheduler
-            task = get_scheduler().add_task(prompt, stype, sval)
-            return JSONResponse({"ok": True, "task": task})
+            if not str(data.get("prompt", "")).strip():
+                raise HTTPException(400, "Say what ROSE should do.")
+            try:
+                task = get_scheduler().add_task(str(data["prompt"]).strip(), str(data.get("schedule_type", "cron")),
+                                                str(data.get("schedule_value", "")))
+            except ValueError as e:
+                raise HTTPException(400, f"That schedule isn't valid: {e}") from None
+            return {"ok": True, "task": task}
 
-        @app.delete("/api/scheduler/tasks/{task_id}")
-        async def api_scheduler_delete(task_id: str, req: Request):
-            if not _auth(req):
-                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        @app.post("/api/scheduler/tasks/{task_id}/toggle", dependencies=api)
+        async def task_toggle(task_id: str, data: dict = Depends(body)) -> dict:
             from actions.task_scheduler import get_scheduler
-            ok = get_scheduler().remove_task(task_id)
-            return JSONResponse({"ok": ok})
+            return {"ok": get_scheduler().toggle_task(task_id, bool(data.get("enabled")))}
 
-        # ── Connectors API ────────────────────────────────────────────────────
-        @app.get("/api/connectors")
-        async def api_connectors(req: Request):
-            if not _auth(req):
-                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        @app.delete("/api/scheduler/tasks/{task_id}", dependencies=api)
+        async def task_delete(task_id: str) -> dict:
+            from actions.task_scheduler import get_scheduler
+            return {"ok": get_scheduler().remove_task(task_id)}
+
+        @app.get("/api/monitors", dependencies=api)
+        async def monitors() -> dict:
+            from actions.background_monitor import list_monitors
+            return {"monitors": list_monitors()}
+
+        @app.post("/api/monitors", dependencies=api)
+        async def monitor_change(data: dict = Depends(body)) -> dict:
+            return await tool("manage_monitor", {"action": str(data.get("action", "add")), "topic": str(data.get("topic", ""))})
+
+        # Connections
+        @app.get("/api/connectors", dependencies=api)
+        async def connectors() -> dict:
+            from actions.mcp_client import get_mcp_client
             from connectors.connector_manager import get_connector_manager
-            return JSONResponse({"connectors": get_connector_manager().list_connectors()})
+            return {"connectors": get_connector_manager().list_connectors(), "mcp": get_mcp_client().list_servers()}
 
-        @app.post("/api/connectors/{connector_id}/config")
-        async def api_connector_config(connector_id: str, req: Request):
-            if not _auth(req):
-                return JSONResponse({"error": "Unauthorized"}, status_code=401)
-            body = await req.json()
+        @app.post("/api/connectors/{connector_id}/config", dependencies=api)
+        async def connector_config(connector_id: str, data: dict = Depends(body)) -> dict:
             from connectors.connector_manager import get_connector_manager
-            res = get_connector_manager().configure_connector(connector_id, body)
-            return JSONResponse(res)
+            return await asyncio.to_thread(get_connector_manager().configure_connector, connector_id, data)
 
-        @app.post("/api/connectors/{connector_id}/disconnect")
-        async def api_connector_disconnect(connector_id: str, req: Request):
-            if not _auth(req):
-                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        @app.post("/api/connectors/{connector_id}/disconnect", dependencies=api)
+        async def connector_disconnect(connector_id: str) -> dict:
             from connectors.connector_manager import get_connector_manager
-            res = get_connector_manager().disconnect_connector(connector_id)
-            return JSONResponse(res)
+            return get_connector_manager().disconnect_connector(connector_id)
 
-        # ── Security Broker API ───────────────────────────────────────────────
-        @app.get("/api/security/audit")
-        async def api_security_audit(req: Request):
-            if not _auth(req):
-                return JSONResponse({"error": "Unauthorized"}, status_code=401)
-            from actions.security_broker import get_security_broker
-            return JSONResponse({"log": get_security_broker().get_audit_log(50)})
+        @app.get("/api/connectors/{connector_id}/items", dependencies=api)
+        async def connector_items(connector_id: str) -> dict:
+            from connectors.connector_manager import get_connector_manager
+            return await asyncio.to_thread(get_connector_manager().fetch_data, connector_id, 10)
 
-        @app.get("/api/security/pending")
-        async def api_security_pending(req: Request):
-            if not _auth(req):
-                return JSONResponse({"error": "Unauthorized"}, status_code=401)
-            from actions.security_broker import get_security_broker
-            return JSONResponse({"pending": get_security_broker().get_pending_approvals()})
+        @app.post("/api/mcp", dependencies=api)
+        async def mcp_add(data: dict = Depends(body)) -> dict:
+            import shlex
+            try:
+                parts = shlex.split(str(data.get("command", "")))
+            except ValueError as e:
+                raise HTTPException(400, f"That command isn't valid: {e}") from None
+            if not parts or not str(data.get("name", "")).strip():
+                raise HTTPException(400, "Enter a name and a command.")
+            return await tool("mcp_add_server", {"name": str(data["name"]).strip(), "command": parts[0], "args": parts[1:]})
 
-        @app.post("/api/security/approve")
-        async def api_security_approve(req: Request):
-            if not _auth(req):
-                return JSONResponse({"error": "Unauthorized"}, status_code=401)
-            body = await req.json()
-            action_id = body.get("action_id", "").strip()
-            from actions.security_broker import get_security_broker
-            res = get_security_broker().approve_action(action_id, approver="dashboard_ui")
-            return JSONResponse(res)
+        @app.delete("/api/mcp/{name}", dependencies=api)
+        async def mcp_remove(name: str) -> dict:
+            from actions.mcp_client import get_mcp_client
+            return {"ok": await asyncio.to_thread(get_mcp_client().remove_server, name)}
 
-        @app.post("/api/security/reject")
-        async def api_security_reject(req: Request):
-            if not _auth(req):
-                return JSONResponse({"error": "Unauthorized"}, status_code=401)
-            body = await req.json()
-            action_id = body.get("action_id", "").strip()
-            from actions.security_broker import get_security_broker
-            res = get_security_broker().reject_action(action_id, rejector="dashboard_ui")
-            return JSONResponse(res)
+        # Home
+        @app.get("/api/home", dependencies=api)
+        async def home() -> dict:
+            from actions.smart_home import list_entities
+            try:
+                return {"ok": True, "entities": await asyncio.to_thread(list_entities)}
+            except Exception as e:
+                return {"ok": False, "error": str(e), "entities": []}
 
-        # ── Memory API ────────────────────────────────────────────────────────
-        @app.get("/api/memory")
-        async def api_memory_get(req: Request):
-            if not _auth(req):
-                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        @app.post("/api/home", dependencies=api)
+        async def home_control(data: dict = Depends(body)) -> dict:
+            return await tool("smart_home", {k: data[k] for k in ("action", "entity", "value") if k in data})
+
+        # Memory and knowledge
+        @app.get("/api/memory", dependencies=api)
+        async def memory_get() -> dict:
             from memory.memory_manager import load_memory
-            return JSONResponse({"memory": load_memory()})
+            return {"memory": load_memory()}
 
-        @app.post("/api/memory")
-        async def api_memory_update(req: Request):
-            if not _auth(req):
-                return JSONResponse({"error": "Unauthorized"}, status_code=401)
-            body = await req.json()
-            from memory.memory_manager import update_memory
-            res = update_memory(body)
-            return JSONResponse({"ok": True, "memory": res})
+        @app.post("/api/memory", dependencies=api)
+        async def memory_add(data: dict = Depends(body)) -> dict:
+            from memory.memory_manager import remember
+            if not str(data.get("key", "")).strip() or not str(data.get("value", "")).strip():
+                raise HTTPException(400, "Enter a name and a value.")
+            return {"ok": True, "message": remember(str(data["key"]).strip(), str(data["value"]), str(data.get("category", "notes")))}
 
-        # ── Settings API ──────────────────────────────────────────────────────
-        @app.get("/api/settings")
-        async def api_settings_get(req: Request):
-            if not _auth(req):
-                return JSONResponse({"error": "Unauthorized"}, status_code=401)
-            from memory.config_manager import load_api_keys, get_assistant_name, get_user_name
+        @app.delete("/api/memory/{category}/{key:path}", dependencies=api)
+        async def memory_delete(category: str, key: str) -> dict:
+            from memory.memory_manager import forget
+            return {"ok": True, "message": forget(key, category)}
+
+        @app.get("/api/knowledge", dependencies=api)
+        async def knowledge(q: str = "") -> dict:
+            from actions.local_rag import get_local_rag
+            rag = await asyncio.to_thread(get_local_rag)
+            return {"sources": rag.list_sources(), "results": await asyncio.to_thread(rag.query, q, 6) if q else []}
+
+        @app.post("/api/knowledge", dependencies=api)
+        async def knowledge_add(data: dict = Depends(body)) -> dict:
+            from actions.local_rag import get_local_rag
+            if not str(data.get("path", "")).strip():
+                raise HTTPException(400, "Enter a file or folder path.")
+            return await asyncio.to_thread(get_local_rag().index_path, str(data["path"]).strip())
+
+        @app.post("/api/knowledge/remove", dependencies=api)
+        async def knowledge_remove(data: dict = Depends(body)) -> dict:
+            from actions.local_rag import get_local_rag
+            return {"ok": get_local_rag().remove_source(str(data.get("source", "")))}
+
+        # Activity and settings
+        @app.get("/api/model_telemetry", dependencies=api)
+        async def telemetry(timeframe: str = "ALL") -> dict:
+            from core.model_telemetry import get_model_telemetry
+            return await asyncio.to_thread(get_model_telemetry().get_telemetry_summary, timeframe)
+
+        @app.get("/api/settings", dependencies=api)
+        async def settings_get() -> dict:
+            from memory.config_manager import get_mode
             cfg = load_api_keys()
-            return JSONResponse({
-                "assistant_name": get_assistant_name(),
-                "user_name": get_user_name(),
-                "os_system": cfg.get("os_system", "windows"),
-                "morning_brief_enabled": cfg.get("morning_brief_enabled", True),
-                "ip": self._ip,
-                "port": PORT,
-            })
+            out = {k: cfg.get(k, default) for k, (_, default) in _SETTINGS.items()}
+            return {**out, "mode": get_mode(), "gemini_key_set": bool(cfg.get("gemini_api_key")),
+                    "remote_on": self._remote is not None, "devices": len(self._devices)}
 
-        @app.post("/api/settings")
-        async def api_settings_post(req: Request):
-            if not _auth(req):
-                return JSONResponse({"error": "Unauthorized"}, status_code=401)
-            body = await req.json()
-            from memory.config_manager import save_assistant_config, save_brief_enabled
-            if "assistant_name" in body or "user_name" in body:
-                save_assistant_config(
-                    body.get("assistant_name", "ROSE"),
-                    body.get("user_name", "")
-                )
-            if "morning_brief_enabled" in body:
-                save_brief_enabled(bool(body["morning_brief_enabled"]))
-            return JSONResponse({"ok": True})
+        @app.post("/api/settings", dependencies=api)
+        async def settings_post(data: dict = Depends(body)) -> dict:
+            patch: dict[str, Any] = {}
+            for key, value in data.items():
+                if key == "gemini_api_key":
+                    if str(value).strip():
+                        patch[key] = str(value).strip()
+                    continue
+                if key not in _SETTINGS:
+                    continue
+                kind = _SETTINGS[key][0]
+                try:
+                    value = bool(value) if kind is bool else kind(value)
+                except (TypeError, ValueError):
+                    raise HTTPException(400, f"{key} has the wrong type.") from None
+                if key in _CHOICES and value not in _CHOICES[key]:
+                    raise HTTPException(400, f"{key} can't be '{value}'.")
+                if key in ("llm_url", "image_url") and not re.match(r"https?://", str(value)):
+                    raise HTTPException(400, "Addresses must start with http:// or https://")
+                patch[key] = value
+            if patch.get("mode") == "gemini" and not (patch.get("gemini_api_key") or load_api_keys().get("gemini_api_key")):
+                raise HTTPException(400, "Gemini mode needs an API key.")
+            update_config(patch)
+            restart = {"mode", "tts_engine", "stt_model", "wake_word_enabled", "gemini_api_key", "assistant_name"} & patch.keys()
+            return {"ok": True, "restart": bool(restart)}
+
+        # Live connections. Browsers can't set headers here, so the token is the first message.
+        async def ws_auth(ws: WebSocket) -> str | None:
+            await ws.accept()
+            try:
+                token = str((await asyncio.wait_for(ws.receive_json(), 10)).get("token", ""))
+            except Exception:
+                token = ""
+            if self._valid(token):
+                return token
+            try:
+                await ws.close(code=4001)
+            except RuntimeError:
+                pass
+            return None
 
         @app.websocket("/ws")
-        async def ws_ep(websocket: WebSocket, token: str = ""):
-            tok = token.strip()
-            if not tok or tok not in self._tokens:
-                await websocket.close(code=4001)
+        async def ws_main(ws: WebSocket) -> None:
+            token = await ws_auth(ws)
+            if not token:
                 return
-            await websocket.accept()
-            self._clients.add(websocket)
-            for entry in self._history[-50:]:
-                try:
-                    await websocket.send_json(entry)
-                except Exception:
-                    break
             try:
+                await ws.send_json({"type": "history", "items": self._history})
+                self._clients[ws] = token
                 while True:
-                    data = await websocket.receive_json()
-                    if data.get("type") == "command":
-                        enc = data.get("enc", "")
-                        t   = self._decrypt(tok, enc) if enc else (data.get("text") or "").strip()
-                        if t:
-                            await self._command_queue.put(t)
-                            if self._wake_callback:
-                                self._wake_callback()
-            except WebSocketDisconnect:
+                    data = await ws.receive_json()
+                    text = str(data.get("text", "")).strip()
+                    if data.get("type") == "command" and text:
+                        await self._command_queue.put(text[:20_000])
+            except (WebSocketDisconnect, ValueError, RuntimeError):
                 pass
             finally:
-                self._clients.discard(websocket)
+                self._clients.pop(ws, None)
+
+        @app.websocket("/ws/phone-audio")
+        async def ws_audio(ws: WebSocket) -> None:
+            if not await ws_auth(ws):
+                return
+            try:
+                while True:
+                    data = await ws.receive_bytes()
+                    try:
+                        self._phone_audio_queue.put_nowait({"data": data, "mime_type": "audio/pcm"})
+                    except asyncio.QueueFull:
+                        pass   # drop a frame rather than fall behind
+            except (WebSocketDisconnect, KeyError, RuntimeError):
+                pass
 
         return app
 
-    # ── serve ─────────────────────────────────────────────────────────────
+    # ── Serving ──────────────────────────────────────────────────────────────
 
-    async def _serve_alias(self) -> None:
-        """Second HTTPS server on PORT+1 sharing the same app and in-memory state.
-        Chrome HTTPS-upgrades any bare IP:PORT the user types, so this port also needs TLS.
-        User types IP:8001 → Chrome tries https → self-signed cert warning → accept once → done."""
-        ssl_key  = BASE_DIR / "config" / "certs" / "jarvis.key"
-        ssl_cert = BASE_DIR / "config" / "certs" / "jarvis.crt"
-        asyncio.get_event_loop().run_in_executor(None, _ensure_network_access, PORT + 1)
-        cfg = uvicorn.Config(
-            self.app, host="0.0.0.0", port=PORT + 1, log_level="warning",
-            ssl_keyfile=str(ssl_key), ssl_certfile=str(ssl_cert),
-        )
-        print(f"[Dashboard] Manual entry:  {self._ip}:{PORT + 1}  (type in browser, accept cert once)")
-        await uvicorn.Server(cfg).serve()
+    async def enable_remote(self) -> None:
+        """Start the encrypted listener for phones on the same network."""
+        if self._remote_task and not self._remote_task.done():
+            return
+        self._ip = local_ip()
+        cert, key = await asyncio.to_thread(ensure_certificate, self._ip)
+        self._remote = uvicorn.Server(uvicorn.Config(
+            self.app, host="0.0.0.0", port=REMOTE_PORT, log_level="warning", ssl_certfile=str(cert), ssl_keyfile=str(key)))
+        self._remote_task = asyncio.create_task(self._guard(self._remote))
+        asyncio.get_running_loop().run_in_executor(None, ensure_network_access, REMOTE_PORT)
+        for _ in range(50):
+            if self._remote.started:
+                print(f"[Dashboard] Remote access: {self.get_url()}")
+                return
+            if self._remote_task.done():
+                break
+            await asyncio.sleep(0.1)
+        self._remote = None
+        raise RuntimeError(f"port {REMOTE_PORT} is not available")
+
+    @staticmethod
+    async def _guard(server: uvicorn.Server) -> None:
+        """uvicorn exits the process when a port is taken; turn that into a normal end."""
+        server.install_signal_handlers = lambda: None   # type: ignore[method-assign]
+        try:
+            await server.serve()
+        except SystemExit:
+            print(f"[Dashboard] Port {server.config.port} is already in use.")
 
     async def serve(self) -> None:
-        if not _DEPS_OK:
-            print("[Dashboard] fastapi/uvicorn not installed — dashboard disabled.")
-            print("[Dashboard] Run:  pip install fastapi 'uvicorn[standard]' cryptography")
-            return
+        print(f"[Dashboard] http://localhost:{PORT}")
+        await self._guard(uvicorn.Server(uvicorn.Config(self.app, host="127.0.0.1", port=PORT, log_level="warning")))
 
-        # Firewall setup runs in a thread — uvicorn starts immediately,
-        # no waiting for UAC dialogs or subprocess timeouts.
-        asyncio.get_event_loop().run_in_executor(None, _ensure_network_access, PORT)
 
-        use_ssl  = self._ssl_enabled()
-        ssl_key  = BASE_DIR / "config" / "certs" / "jarvis.key"
-        ssl_cert = BASE_DIR / "config" / "certs" / "jarvis.crt"
-
-        if use_ssl:
-            asyncio.create_task(self._serve_alias())
-
-        cfg = uvicorn.Config(
-            self.app, host="0.0.0.0", port=PORT, log_level="warning",
-            **({"ssl_keyfile": str(ssl_key), "ssl_certfile": str(ssl_cert)} if use_ssl else {}),
-        )
-
-        proto = "https" if use_ssl else "http"
-        print(f"[Dashboard] {proto}://{self._ip}:{PORT}")
-        print("[Dashboard] Press 'Remote Control' in JARVIS UI to get the QR code.")
-        try:
-            await uvicorn.Server(cfg).serve()
-        except (OSError, SystemExit) as e:
-            print(f"[Dashboard] Port {PORT} already bound or in use ({e}).")
-        except Exception as e:
-            print(f"[Dashboard] Server notice: {e}")
+def _qr_svg(text: str) -> str:
+    try:
+        import qrcode
+        import qrcode.image.svg
+        return qrcode.make(text, image_factory=qrcode.image.svg.SvgPathImage, border=2).to_string(encoding="unicode")
+    except Exception:
+        return ""

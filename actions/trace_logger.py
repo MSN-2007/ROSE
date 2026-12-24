@@ -23,6 +23,9 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 TRACES_FILE = BASE_DIR / "memory" / "agent_traces.json"
 _lock = threading.RLock()
 
+from actions.security_broker import redact
+from memory.config_manager import write_json_atomic
+
 
 @dataclass
 class ToolTrace:
@@ -61,7 +64,7 @@ class TraceLogger:
         trace = ToolTrace(
             trace_id=str(uuid.uuid4())[:12],
             tool_name=tool_name,
-            parameters=parameters,
+            parameters=redact(parameters),
             result=str(result)[:500],
             latency_ms=round(duration_sec * 1000, 2),
             tier=tier,
@@ -73,7 +76,7 @@ class TraceLogger:
             traces.append(asdict(trace))
             if len(traces) > 1000:
                 traces = traces[-1000:]
-            TRACES_FILE.write_text(json.dumps(traces, indent=2, ensure_ascii=False), encoding="utf-8")
+            write_json_atomic(TRACES_FILE, traces, private=True)
 
         return trace
 

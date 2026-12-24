@@ -1,11 +1,10 @@
 PyQt6
 sounddevice
 google-genai
-google-generativeai
 pillow
 requests
 beautifulsoup4
-duckduckgo-search
+ddgs
 playwright
 pyautogui
 pyperclip
@@ -27,3 +26,11 @@ win10toast; sys_platform == "win32"
 pywinauto; sys_platform == "win32"
 pywin32; sys_platform == "win32"
 qrcode[pil]
+pypdf
+python-docx
+python-dateutil
+icalendar
+recurring-ical-events
+edge-tts
+faster-whisper
+
