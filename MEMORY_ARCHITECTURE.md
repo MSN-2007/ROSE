@@ -9,7 +9,7 @@ Project ROSE uses a **4-tier, local-first, headless memory architecture** implem
 | Tier | Name | Storage | Retention Duration | Pinned / Permanent Data | Pruning Triggers |
 |---|---|---|---|---|---|
 | **Tier A** | **Working / Short-Term** | In-memory session buffer (ephemeral) | Active session (`30 min` idle timeout) | None | Session reset, idle timeout, process exit |
-| **Tier B** | **Episodic / Conversations** | `memory/conversations.json` & `memory/long_term.json['sessions']` | **90 days** (`CONVERSATION_RETENTION_DAYS = 90`) | None | Startup, every write/read (`append_conversation_turn`, `save_session_summary`, `pop_last_session`), daily maintenance |
+| **Tier B** | **Episodic / Conversations** | `memory/rose.db`, archived to `memory/archive/`, & `memory/long_term.json['sessions']` | **90 days** (`CONVERSATION_RETENTION_DAYS = 90`) | None | Startup, every write/read (`append_conversation_turn`, `save_session_summary`, `pop_last_session`), daily maintenance |
 | **Tier C** | **Semantic / Long-Term User Memory** | `memory/long_term.json` & `memory/lessons.json` | **Permanent** for `identity` & `preferences`; **180 days** for unreinforced `notes` & `wishes` (`STALE_NOTE_RETENTION_DAYS = 180`) | `identity`, `preferences`, plus any entry with `"pinned": true` | Daily maintenance (`run_memory_maintenance()`), explicit `prune_stale_notes()`, or explicit `forget()` |
 | **Tier D** | **Procedural / Traces & Skill Knowledge** | `memory/agent_traces.json`, `memory/trace_summaries.json`, `memory/hardware_kb.json`, `memory/model_benchmarks.json` | **30 days** raw traces (distilled & compacted before pruning); **90 days** raw feedback logs; **Permanent** distilled knowledge | `hardware_kb.boards`, `model_benchmarks.archived_summary`, `trace_summaries.tools` | Daily maintenance (`run_memory_maintenance()`), distill-and-compact pass |
 
@@ -24,7 +24,7 @@ Project ROSE uses a **4-tier, local-first, headless memory architecture** implem
 
 ### Tier B — Episodic / Conversations
 - **What it stores:**
-  - `memory/conversations.json` — timestamped user/ROSE turns (`timestamp`, `speaker`, `text`).
+  - `memory/rose.db` — conversations. Old ones are copied to `memory/archive/` and checked before removal (`memory/archive.py`).
   - `memory/long_term.json["sessions"]` — rolling 1–2 sentence session summaries (`date`, `summary`, `language`) used for continuity briefings.
 - **Retention:** **90 days**.
 - **Pruning Schedule & Triggers:**

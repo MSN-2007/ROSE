@@ -710,6 +710,23 @@ TOOL_DECLARATIONS = [
         }
     },
     {
+        "name": "recall_chats",
+        "description": "Searches past conversations, archived ones too. Use it when the user refers to something from an "
+                       "earlier chat or wants to continue old work. Afterwards re-read any files involved: they may have changed.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "query": {
+                    "type": "STRING",
+                    "description": "A few words about the earlier chat"
+                }
+            },
+            "required": [
+                "query"
+            ]
+        }
+    },
+    {
         "name": "knowledge_index",
         "description": "Adds a file or folder to the user's knowledge base.",
         "parameters": {

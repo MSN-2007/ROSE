@@ -157,17 +157,6 @@ def test_cloned_voice(monkeypatch):
     assert spoken == [{"text": "Hello", "speaker_wav": str(tts.VOICE_SAMPLE), "language": "en"}, (2, 24000)]
 
 
-@pytest.fixture
-def server(dispatcher: Any) -> Any:
-    from dashboard.server import DashboardServer
-    return DashboardServer(dispatcher)
-
-
-@pytest.fixture
-def local(server: Any) -> TestClient:
-    return TestClient(server.app, base_url="http://localhost:8000", client=("127.0.0.1", 5), headers={"Authorization": f"Bearer {server._local_token}"})
-
-
 def pcm(audio: np.ndarray) -> bytes:
     return (audio * 32767).astype("<i2").tobytes()
 

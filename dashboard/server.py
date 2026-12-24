@@ -59,7 +59,7 @@ _CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'
         "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 # Settings the dashboard may read and change, with their type. Secrets are handled apart.
 _SETTINGS: dict[str, tuple[type, Any]] = {
-    "assistant_name": (str, "ROSE"), "user_name": (str, ""), "city": (str, ""), "mode": (str, ""),
+    "chat_days": (int, 90), "assistant_name": (str, "ROSE"), "user_name": (str, ""), "city": (str, ""), "mode": (str, ""),
     "llm_provider": (str, "ollama"), "llm_url": (str, "http://localhost:11434"), "llm_model": (str, "llama3.2"),
     "llm_context": (int, 8192), "embed_model": (str, ""), "image_url": (str, "http://127.0.0.1:7860"),
     "tts_engine": (str, "kokoro"), "stt_model": (str, "base"), "wake_word_enabled": (bool, False),
@@ -347,7 +347,26 @@ class DashboardServer:
 
         @app.get("/api/conversations", dependencies=api)
         async def conversations(q: str = "") -> dict:
-            return {"conversations": await asyncio.to_thread(self.conversations.search, q)}
+            from memory import archive
+            found, archived, last = await asyncio.to_thread(
+                lambda: (self.conversations.search(q), archive.search(q), archive.last_report()))
+            return {"conversations": found, "archived": archived, "archive": last, "chat_days": archive.chat_days()}
+
+        @app.post("/api/conversations/{conversation_id}/pin", dependencies=api)
+        async def conversation_pin(conversation_id: int, data: dict = Depends(body)) -> dict:
+            return {"ok": await asyncio.to_thread(self.conversations.pin, conversation_id, bool(data.get("pinned")))}
+
+        @app.post("/api/archives/{archive_id}/restore", dependencies=api)
+        async def archive_restore(archive_id: int) -> dict:
+            try:
+                return {"ok": await self._switch(lambda: self.conversations.restore(archive_id))}
+            except (OSError, ValueError) as e:
+                raise HTTPException(409, f"That chat can't be restored: {e}.") from None
+
+        @app.delete("/api/archives/{archive_id}", dependencies=api)
+        async def archive_delete(archive_id: int) -> dict:
+            from memory import archive
+            return {"ok": await asyncio.to_thread(archive.delete, archive_id)}
 
         @app.post("/api/conversations/{conversation_id}/open", dependencies=api)
         async def conversation_open(conversation_id: int) -> dict:
@@ -762,6 +781,8 @@ class DashboardServer:
                     raise HTTPException(400, f"{key} has the wrong type.") from None
                 if key in _CHOICES and value not in _CHOICES[key]:
                     raise HTTPException(400, f"{key} can't be '{value}'.")
+                if key == "chat_days" and not 8 <= value <= 3650:
+                    raise HTTPException(400, "Choose between 8 and 3650 days.")
                 if key in ("llm_url", "image_url") and not re.match(r"https?://", str(value)):
                     raise HTTPException(400, "Addresses must start with http:// or https://")
                 patch[key] = value

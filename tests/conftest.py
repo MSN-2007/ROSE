@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from starlette.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -76,3 +77,14 @@ def broker(monkeypatch: pytest.MonkeyPatch) -> Any:
 def dispatcher(broker: Any) -> Any:
     from core.tool_dispatcher import ToolDispatcher
     return ToolDispatcher(broker=broker)
+
+
+@pytest.fixture
+def server(dispatcher: Any) -> Any:
+    from dashboard.server import DashboardServer
+    return DashboardServer(dispatcher)
+
+
+@pytest.fixture
+def local(server: Any) -> TestClient:
+    return TestClient(server.app, base_url="http://localhost:8000", client=("127.0.0.1", 5), headers={"Authorization": f"Bearer {server._local_token}"})

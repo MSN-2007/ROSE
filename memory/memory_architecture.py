@@ -5,7 +5,7 @@ Defines explicit retention, pruning, compaction, and skill-update trigger polici
 ROSE's four local-first memory tiers:
 
 - Tier A — Working / Short-Term: in-memory session buffer (cleared on reset/idle).
-- Tier B — Episodic / Conversations: `memory/conversations.json` and `long_term.json['sessions']`
+- Tier B — Episodic / Conversations: `memory/rose.db`, archived by `memory/archive.py`, and `long_term.json['sessions']`
   (90-day retention, auto-pruned on startup, write, and daily maintenance).
 - Tier C — Semantic / Long-Term User Memory: `memory/long_term.json` (`identity` and
   `preferences` are permanent/pinned; stale `notes` and `wishes` older than 180 days without
@@ -121,7 +121,7 @@ def get_retention_policy() -> dict[str, Any]:
             "tier_b_episodic": {
                 "name": "Episodic / Conversations",
                 "storage": [
-                    "memory/conversations.json",
+                    "memory/rose.db",
                     "memory/long_term.json['sessions']",
                 ],
                 "persistence": "local_json",

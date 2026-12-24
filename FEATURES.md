@@ -30,6 +30,7 @@ Agents: only build items under "Core roadmap." Items under "Proposed additions" 
 - [x] OS-native scheduled reminders (ref: Mark-L)
 - [x] Multi-mode web search with parallel source race pattern (ref: Mark-L)
 - [x] Clipboard intelligence — translate/summarize/fix on copy (ref: Mark-L)
+- [x] Chat archive: full, checked copies before old chats are removed, with search, look-back, pin and restore (ref: memory/archive.py)
 - [x] Session-summary memory — 1-2 sentence recaps consumed in next briefing (ref: Mark-L)
 
 ## Phase 3 — Mobile companion & networking

@@ -157,3 +157,13 @@ Copy and append this template under **Agent Activity Log** (newest entries at th
   - The certificate key is kept when the certificate is renewed, because phones pin it.
   - XTTS v2 is licensed for non-commercial use, so ROSE asks before using it.
 - **Handoff / Next Step:** Try "Hey Rose" with real people and adjust the threshold in `core/wake_models/hey_rose.npz`.
+
+### [2026-12-24 14:20 UTC] — 404Vardan — Chat archive before pruning
+- **Branch / Commit:** `main`, pushed directly at the user's request
+- **Scope:** Old chats are copied in full, checked, and removed at least a week later. Search, `recall_chats` (tier 0), pin, restore and delete. The 90-day rule from the memory architecture work stays, now with a copy first.
+- **Files Touched:** `memory/archive.py`, `memory/db.py`, `memory/conversations.py`, `main.py`, `dashboard/`, `core/`, `actions/security_broker.py`, `tests/`, project docs
+- **Verification:** `python run_tests.py`; search, pin and restore in a browser
+- **Decisions / Gotchas:**
+  - `main.py` no longer writes `memory/conversations.json`. It was a second copy of what `rose.db` already holds, and it stayed behind when a chat was deleted. The functions are unchanged, and entries already in the file still expire after 90 days.
+  - Only `memory/archive.py` may delete old conversations. Don't add them back to `_KEEP` in `memory/db.py`.
+- **Handoff / Next Step:** Optional encryption of the archive files.

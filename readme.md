@@ -238,6 +238,16 @@ It also watches itself. If the model repeats the same call, ROSE stops it. If a 
 
 The **Activity** page lists your requests with their steps, and lets you show only the ones with problems. You can search past conversations and pick one up again. ROSE remembers the chat after a restart.
 
+### Old chats are kept, not lost
+
+After 90 days without use, a chat moves to the archive. ROSE writes a full copy, checks that it reads back correctly, and removes the original a week later at the earliest. If the copy fails, the chat stays where it is, the Activity page tells you, and ROSE tries again.
+
+- Each archived chat shows where it stopped: the last request, the last answer, files changed and anything unfinished.
+- Search covers archived chats in full, and **Restore** brings one back. ROSE can look them up too: ask "what did we decide about the tip calculator?"
+- **Pin** a chat to keep it in place. Deleting a chat deletes its copy.
+
+Copies are in `memory/archive` on your computer, readable only by your account, with recognised passwords and keys masked. They are not encrypted. If ROSE's folder is inside OneDrive or similar, they are uploaded with it.
+
 ### The parts
 
 <p align="center"><img src="docs/images/architecture.svg" alt="Five layers: where you talk, the agent, the single gate, the tools, and what ROSE keeps on your disk" width="100%"></p>

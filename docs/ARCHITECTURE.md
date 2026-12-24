@@ -110,7 +110,7 @@ erDiagram
 - **Indexing again is quick.** Only files that changed are read. Deleted files drop out.
 - **Damage is contained.** A database that can't be read is moved aside and a new one is started.
 - **Deleting means deleting.** Removing a conversation also removes its requests and steps, and the space is overwritten. The audit log is kept separately.
-- **It doesn't grow for ever.** The newest 3,000 requests, 15,000 steps, 5,000 audit entries and 1,000 conversations are kept.
+- **It doesn't grow for ever.** The newest 3,000 requests, 15,000 steps and 5,000 audit entries are kept. Old conversations go to the archive.
 - **Schema changes** are numbered steps in `_MIGRATIONS`. Add a step at the end; never edit an old one.
 
 These stay as separate files:
@@ -123,6 +123,37 @@ These stay as separate files:
 | `memory/scheduled_tasks.json` | Your automations |
 | `memory/model_telemetry.db` | Token counts and speed, without any text |
 | `logs/rose.log` | Errors and events, 3 MB at most, with keys masked. Descriptions and output of steps you approved can appear here. Chat messages are not copied to it |
+
+## The chat archive
+
+`memory/archive.py` removes old chats from the database, and nothing else may.
+
+```mermaid
+flowchart LR
+    A[Untouched for 83 days] --> B[Write a full copy]
+    B --> C{Reads back the same?}
+    C -- no --> D[Keep the chat, report it, try again in an hour]
+    C -- yes --> E[Wait at least 7 days]
+    E --> F{Copy still intact?}
+    F -- no --> B
+    F -- yes --> G[Remove the chat, keep the copy]
+    G --> H[Search, look back or restore]
+```
+
+| Risk | What ROSE does |
+|---|---|
+| A summary loses detail | The full chat is kept. The note only points to it, and leads with the latest request |
+| A job fails, or the computer is off | Work is due by the last run, not by the clock. A failure removes nothing and is shown |
+| Storage and cost | Copies are compressed. Notes are built from the record, without a model |
+| Privacy | Copies are readable only by your account, with recognised credentials masked. Deleting a chat deletes its copy |
+| Bulky tool logs | Results are cut to 500 characters before they are stored |
+| Nobody can find it again | The usual chat search reads the full copies, and the `recall_chats` tool lets ROSE do it |
+| A stale summary is trusted | `recall_chats` tells the model to check the current files first |
+| "Important" is a guess | Nothing is guessed. Every old chat is archived, and you pin what should stay |
+| Files break or formats change | Each file has a format number and a checksum, checked daily |
+| Too many moving parts | One file, no extra service. Tests cover failure, damage, a year offline and restoring |
+
+Masking finds common patterns and can miss a secret. The files are not encrypted, and there is one copy, so include `memory/` in your own backups.
 
 ## Voice, phones and other computers
 

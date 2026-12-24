@@ -41,6 +41,7 @@ backups/
 skills/learned/
 memory/wake/
 memory/voice/
+memory/archive/
 mobile/android/.gradle/
 mobile/android/**/build/
 mobile/android/local.properties

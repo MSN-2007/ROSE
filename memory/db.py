@@ -63,10 +63,20 @@ _MIGRATIONS = [
     """,
     # Paired phones. Only a hash is kept, so a copy of this file can't be used to sign in.
     "CREATE TABLE devices (token_hash TEXT PRIMARY KEY, added REAL NOT NULL)",
+    # Old chats, kept as checked files in memory/archive. conversation_id is set while the chat itself is still here.
+    """
+    ALTER TABLE conversations ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
+    CREATE TABLE archives (
+        id INTEGER PRIMARY KEY, conversation_id INTEGER REFERENCES conversations(id) ON DELETE SET NULL,
+        title TEXT NOT NULL, handoff TEXT NOT NULL, updated REAL NOT NULL, messages INTEGER NOT NULL,
+        created REAL NOT NULL, file TEXT NOT NULL, sha256 TEXT NOT NULL);
+    CREATE INDEX archives_by_conversation ON archives(conversation_id);
+    CREATE TABLE notes (name TEXT PRIMARY KEY, value TEXT NOT NULL);
+    """,
 ]
 
-# Newest rows kept per table; older ones are removed when ROSE starts.
-_KEEP = {"runs": ("started", 3000), "steps": ("id", 15000), "audit": ("id", 5000), "conversations": ("updated", 1000)}
+# Newest rows kept per table; older ones are removed when ROSE starts. Old chats go through memory/archive.py instead.
+_KEEP = {"runs": ("started", 3000), "steps": ("id", 15000), "audit": ("id", 5000)}
 
 
 class Database:

@@ -57,6 +57,7 @@ _HINTS = {
     "system_status": "cpu ram memory gpu slow performance battery system",
     "deep_research": "research report compare investigate sources study",
     "knowledge_search": "document documents notes files my pdf paper knowledge",
+    "recall_chats": "earlier before previous last yesterday week month continue resume remember chat conversation discussed talked",
     "knowledge_index": "index add documents folder knowledge",
     "obsidian": "obsidian note notes vault journal daily",
     "daily_briefing": "briefing brief day morning evening today",

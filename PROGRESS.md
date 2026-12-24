@@ -391,3 +391,17 @@
 - Phones talk only to the paired computer. There is no push service, so no third party sees anything.
 **Open questions / blockers:** none
 **Next recommended task:** Try all five on real hardware.
+
+---
+
+## Session 13 — 2026-12-24 — 404Vardan
+
+**Worked on:** A safe archive for old chats.
+**Status change:** Chat archive: `[ ] -> [x]`.
+**Files touched:** see the matching entry in `LOGS.md`
+**Tests:** `python run_tests.py`, plus a browser run.
+**Decisions/assumptions made:**
+- Copy, check, wait a week, check again, then remove.
+- Notes come from the record and not from a model, so they can't invent anything.
+**Open questions / blockers:** none
+**Next recommended task:** Encrypt the archive files.

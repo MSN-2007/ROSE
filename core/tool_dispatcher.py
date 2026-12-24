@@ -214,6 +214,10 @@ class ToolDispatcher:
         hits = get_local_rag().query(str(a.get("query", "")), top_k=4)
         return "\n\n".join(f"[{h['source']}]\n{h['content']}" for h in hits) or "Nothing in the knowledge base matches."
 
+    def _t_recall_chats(self, a: dict) -> str:
+        from memory.archive import recall
+        return recall(str(a.get("query", "")))
+
     def _t_knowledge_index(self, a: dict) -> str:
         from actions.local_rag import get_local_rag
         res = get_local_rag().index_path(str(a.get("path", "")))

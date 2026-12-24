@@ -25,6 +25,7 @@ if _platform.system() == "Windows":
 
 import argparse
 import asyncio
+import logging
 import re
 import threading
 import time
@@ -41,7 +42,6 @@ from core.tool_declarations import TOOL_DECLARATIONS
 from core.tool_dispatcher import ToolDispatcher
 from memory.config_manager import cloud_allowed, get_brief_enabled, get_gemini_key, get_mode, load_api_keys, update_config
 from memory.memory_manager import (
-    append_conversation_turn,
     load_memory,
     pop_last_session,
     prune_old_conversations,
@@ -763,11 +763,6 @@ class RoseApp:
 
     def _log_turn(self, user: str, reply: str) -> None:
         self._session_log += [f"User: {user}", f"{self._asst_name}: {reply}"]
-        try:
-            append_conversation_turn("user", user)
-            append_conversation_turn(self._asst_name, reply)
-        except Exception as e:
-            print(f"[Memory] Conversation log error: {e}")
 
     async def _local_briefing(self) -> None:
         from actions.briefing_engine import get_briefing_engine
@@ -797,12 +792,19 @@ class RoseApp:
             print(f"[Memory] Session summary failed: {e}")
 
     async def _run_session_saver(self) -> None:
-        """Save a summary once a conversation has gone quiet, and auto-prune >90-day logs daily."""
+        """Save a summary once a conversation has gone quiet. Archive old chats and prune old logs daily."""
+        from memory import archive
         last_prune = time.monotonic()
         while True:
             await asyncio.sleep(60)
             if len(self._session_log) >= 4 and self._quiet_for(600):
                 await self._save_session_summary()
+            try:
+                if await asyncio.to_thread(archive.due):
+                    for problem in (await asyncio.to_thread(archive.run))["problems"]:
+                        self.ui.write_log(f"ERR: {problem}")
+            except Exception:
+                logging.getLogger(__name__).exception("The chat archive could not run. It will be tried again.")
             if time.monotonic() - last_prune >= 86400:
                 await asyncio.to_thread(prune_old_conversations)
                 last_prune = time.monotonic()

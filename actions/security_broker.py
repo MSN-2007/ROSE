@@ -82,6 +82,7 @@ class SecurityBroker:
         "list_mcp_tools":         0,
         "deep_research":          0,
         "knowledge_search":       0,
+        "recall_chats":           0,
         "ocr":                    0,
         "daily_briefing":         0,
         "read_connector":         0,

@@ -502,7 +502,15 @@ function runList(runs, none = "Nothing yet. Each request you make shows up here 
 function chatList(chats, none = "No past conversations yet.") {
   return rows(chats, (c) => li(c.title, `${when(c.updated * 1000)}, ${c.messages} ${c.messages === 1 ? "message" : "messages"}`,
     c.current ? h("span", { class: "hint" }, "Open now") : h("button", { onclick: () => act(api(`/api/conversations/${c.id}/open`, { method: "POST" }), "Opened.", false).then(() => show("chat")) }, "Open"),
+    h("button", { class: "plain", onclick: () => act(api(`/api/conversations/${c.id}/pin`, { body: { pinned: !c.pinned } }), c.pinned ? "Unpinned." : "Pinned. It won't be archived.") }, c.pinned ? "Unpin" : "Pin"),
     remove("Delete", `/api/conversations/${c.id}`)), none);
+}
+function archiveList(data, none = "Nothing archived yet.") {
+  return h("div", {}, data.archive?.problems.map((p) => h("p", { class: "bad" }, p)),
+    rows(data.archived, (c) => h("li", {}, h("div", {}, h("h3", {}, c.title), h("p", { class: "hint" }, `${new Date(c.updated * 1000).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" })}, ${c.messages} ${c.messages === 1 ? "message" : "messages"}`),
+      h("details", {}, h("summary", {}, "Where it stopped"), h("pre", {}, c.handoff))),
+      h("div", { class: "row" }, h("button", { onclick: () => act(api(`/api/archives/${c.id}/restore`, { method: "POST" }), "Restored.", false).then((r) => r.ok !== false && show("chat")) }, "Restore"),
+        remove("Delete", `/api/archives/${c.id}`))), none));
 }
 
 const IDEAS = ["Build me a snake game in Python", "Write a cover letter with me", "Research the best budget laptops", "Plan my day"];
@@ -672,18 +680,22 @@ const views = {
 
   activity: { name: "Activity", async draw() {
     const [o, t, l, a, c] = await Promise.all([api("/api/overview"), api("/api/model_telemetry"), api("/api/learning"), api("/api/activity"), api("/api/conversations")]);
-    const runs = h("div", {}, runList(a.runs)), chats = h("div", {}, chatList(c.conversations)), log = h("pre", { class: "applog" });
+    const runs = h("div", {}, runList(a.runs)), chats = h("div", {}, chatList(c.conversations)), archived = h("div", {}, archiveList(c)), log = h("pre", { class: "applog" });
     const loadLog = async () => { log.textContent = (await api("/api/logs")).lines?.join("\n") || "Nothing logged yet."; log.scrollTop = log.scrollHeight; };
     const search = h("input", { type: "search", placeholder: "Search what was said", "aria-label": "Search past conversations", oninput: async () => {
       const q = search.value, found = await api(`/api/conversations?q=${encodeURIComponent(q)}`);
-      if (q === search.value) chats.replaceChildren(chatList(found.conversations, "No conversation mentions that."));
+      if (q !== search.value) return;
+      chats.replaceChildren(chatList(found.conversations, "No conversation mentions that."));
+      archived.replaceChildren(archiveList(found, "No archived chat mentions that."));
     } });
     const local = t.local_panel || {}, cloud = t.api_panel || {};
     return page("Activity", "What ROSE has been doing and how the computer is holding up. It all stays on this computer.",
       block("Requests", h("div", { class: "row" },
           h("label", { class: "switch" }, h("input", { type: "checkbox", onchange: async (e) => runs.replaceChildren(runList((await api(`/api/activity?problems=${e.target.checked}`)).runs, "No problems found.")) }), "Only show problems"),
           remove("Clear requests", "/api/activity")), runs),
-      block("Past conversations", search, chats),
+      block("Past conversations", search, chats,
+        h("h3", {}, "Archived"), h("p", { class: "hint" }, `After ${c.chat_days} days without use, a chat moves here. ROSE keeps a full copy, checks it, and only then takes the chat off the list above. Pinned chats stay.`),
+        h("details", {}, h("summary", {}, "Change how long"), form("Save", (v) => act(api("/api/settings", { body: { chat_days: Number(v.chat_days) } }), "Saved."), field("Days without use", "chat_days", { type: "number", min: 8, max: 3650, value: c.chat_days, required: true }))), archived),
       block("This computer", h("table", {}, h("tbody", {}, [["Processor", o.cpu], ["Memory", o.ram], ["Disk", o.disk]].map(([n, v]) => h("tr", {}, h("td", {}, n), h("td", {}, v === undefined ? "Unknown" : `${Math.round(v)}%`)))))),
       block("Language model", h("table", {}, h("thead", {}, h("tr", {}, ["Where", "Requests", "Words in (tokens)", "Words out (tokens)"].map((x) => h("th", {}, x)))),
         h("tbody", {}, [["On this computer", local], ["Cloud", cloud]].map(([n, p]) => h("tr", {}, h("td", {}, n), [p.requests, p.input, p.output].map((x) => h("td", {}, (x || 0).toLocaleString()))))))),

@@ -12,6 +12,7 @@ import threading
 import time
 from typing import Any
 
+from memory import archive
 from memory.db import get_db
 
 _lock = threading.RLock()
@@ -49,7 +50,20 @@ class Conversations:
                 self.current = conversation_id
             return bool(found)
 
+    def pin(self, conversation_id: int, pinned: bool) -> bool:
+        """A pinned chat is never archived."""
+        with get_db().write() as db:
+            return bool(db.execute("UPDATE conversations SET pinned=? WHERE id=?", (pinned, conversation_id)).rowcount)
+
+    def restore(self, archive_id: int) -> bool:
+        with _lock:
+            found = archive.restore(archive_id)
+            if found is not None:
+                self.current = found
+            return found is not None
+
     def delete(self, conversation_id: int) -> bool:
+        archive.delete(conversation_id=conversation_id)   # deleting a chat deletes its copy too
         with _lock, get_db().write() as db:
             found = db.execute("DELETE FROM conversations WHERE id=?", (conversation_id,)).rowcount
             if found and self.current == conversation_id:
@@ -60,7 +74,7 @@ class Conversations:
         """Past conversations, newest first. `text` must appear in something either side said."""
         pattern = "%" + text.strip().replace("\\", r"\\").replace("%", r"\%").replace("_", r"\_") + "%"
         rows = get_db().all(
-            "SELECT id, title, updated, (SELECT count(*) FROM messages WHERE conversation_id=c.id) AS messages "
+            "SELECT id, title, updated, pinned, (SELECT count(*) FROM messages WHERE conversation_id=c.id) AS messages "
             "FROM conversations c WHERE EXISTS (SELECT 1 FROM messages WHERE conversation_id=c.id "
             r"AND json_extract(event, '$.text') LIKE ? ESCAPE '\') ORDER BY updated DESC LIMIT ?", (pattern, limit))
         return [{**dict(r), "title": r["title"] or "Untitled", "current": r["id"] == self.current} for r in rows]
