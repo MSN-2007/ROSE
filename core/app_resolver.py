@@ -19,8 +19,7 @@ import shutil
 import subprocess
 import time
 from dataclasses import dataclass, field
-from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 import psutil
 
@@ -514,12 +513,6 @@ if ($closed) {{ Write-Output "CLOSED" }}
 
         ctx.record(action="close", target=folder_name, target_type="folder", result="closed")
         return {"ok": True, "status": "closed", "message": f"Closed {folder_name} folder."}
-
-    @classmethod
-    def exit_rose(cls) -> str:
-        """Explicitly shuts down Project ROSE only when user directly requests it."""
-        logger.info("[AppController] Explicit ROSE shutdown requested.")
-        return "Shutting down Project ROSE. Goodbye, Sir."
 
     @classmethod
     def _find_running_pids(cls, resolved: ResolvedApp) -> list[int]:

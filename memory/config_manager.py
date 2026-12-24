@@ -42,14 +42,6 @@ def write_json_atomic(path: Path, data: Any, private: bool = False) -> None:
         raise
 
 
-def ensure_config_dir() -> None:
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-
-
-def config_exists() -> bool:
-    return CONFIG_FILE.exists()
-
-
 def load_api_keys() -> dict:
     with _lock:
         if not CONFIG_FILE.exists():
@@ -81,10 +73,6 @@ def update_config(patch: dict) -> dict:
         return data
 
 
-def save_api_keys(gemini_api_key: str) -> None:
-    update_config({"gemini_api_key": gemini_api_key.strip()})
-
-
 def get_gemini_key() -> str | None:
     return load_api_keys().get("gemini_api_key")
 
@@ -108,21 +96,6 @@ def is_configured() -> bool:
         return True
     key = get_gemini_key()
     return bool(key and len(key) > 15)
-
-
-def get_assistant_name() -> str:
-    return load_api_keys().get("assistant_name", "ROSE") or "ROSE"
-
-
-def get_user_name() -> str:
-    return load_api_keys().get("user_name", "")
-
-
-def save_assistant_config(assistant_name: str, user_name: str) -> None:
-    update_config({
-        "assistant_name": assistant_name.strip() or "ROSE",
-        "user_name": user_name.strip(),
-    })
 
 
 def get_brief_enabled() -> bool:

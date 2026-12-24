@@ -25,7 +25,6 @@ import re
 import sys
 import time
 import traceback
-from datetime import datetime
 from pathlib import Path
 from threading import Lock
 from typing import Any
@@ -176,12 +175,6 @@ class SkillManager:
                     "error":       True,
                 })
         return skills
-
-    def get_skill(self, skill_id: str) -> dict | None:
-        for s in self.list_skills():
-            if s["id"] == skill_id:
-                return s
-        return None
 
     # ── Enable / Disable ──────────────────────────────────────────────────────
 

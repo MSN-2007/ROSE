@@ -8,7 +8,6 @@ Code). The security broker gates the whole tool before anything runs.
 """
 from __future__ import annotations
 
-import json
 import re
 import shutil
 import subprocess
@@ -124,10 +123,6 @@ class DevAgent:
 
 
 _dev_agent_instance = DevAgent()
-
-
-def get_dev_agent() -> DevAgent:
-    return _dev_agent_instance
 
 
 def dev_agent(parameters: dict, player=None, session_memory=None) -> str:

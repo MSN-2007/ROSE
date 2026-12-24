@@ -94,9 +94,9 @@ def skills_prompt() -> str:
     skills = list_agent_skills()
     if not skills:
         return ""
-    listing = "\n".join(f"- {s['name']}: {s['description']}" for s in skills)
-    return ("[SKILLS]\nEach skill holds step-by-step instructions. When a request matches one, call "
-            f"use_skill with its name first, then follow what it says.\n{listing}\n")
+    # Names only: turn_context() points out the one that fits, and descriptions would double what a model reads.
+    return ("[SKILLS]\nEach skill holds step-by-step instructions. When a bigger task matches one, call use_skill "
+            f"with its name first, then follow what it says: {', '.join(s['name'] for s in skills)}.\n")
 
 
 def _stems(text: str) -> set[str]:
@@ -110,14 +110,20 @@ _COMMON = {"this", "that", "with", "from", "what", "when", "user", "them", "into
 
 def match_skill(request: str) -> str | None:
     """The skill that clearly fits a request, or None. Small models often forget to look, so it is pointed out."""
+    request = without_file_names(request)
     text, words = request.lower(), _stems(request)
     best, best_score = None, 0
     for skill in list_agent_skills():
-        phrases = [p for p in re.findall(r"'([^']{5,})'", skill["description"].lower()) if p in text]
+        phrases = [p for p in re.findall(r"'([^']{3,})'", skill["description"].lower()) if re.search(rf"\b{re.escape(p)}\b", text)]
         score = 3 * len(phrases) + 2 * len(words & _stems(skill["name"].replace("-", " "))) + len(words & _stems(skill["description"]))
-        if score > best_score:
+        if score > best_score and (phrases or score >= 4):
             best, best_score = skill["name"], score
-    return best if best_score >= 3 else None
+    return best
+
+
+def without_file_names(text: str) -> str:
+    """'delete old_notes.txt' is about a file, not about notes."""
+    return re.sub(r"\S*\w\.(?!js\b)[A-Za-z]\w{1,4}\b", " ", text)
 
 
 def skill_tools(name: str) -> set[str]:

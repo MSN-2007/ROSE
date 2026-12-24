@@ -26,9 +26,9 @@ from actions.trace_logger import current_run, get_trace_logger
 from core import learning
 from core.fast_intents import match_fast_intent
 from core.hinglish import is_hindi
-from core.llm_client import call_llm_stream, ensure_ollama_running, get_llm_settings
+from core.llm_client import call_llm_stream, context_tokens, ensure_ollama_running, get_llm_settings, warmup_model
 from core.agent_skills import load_skill, skill_tools, slugify
-from core.prompting import build_system_prompt, select_tools, tools_named
+from core.prompting import build_system_prompt, select_tools, tools_named, turn_context
 from core.tool_dispatcher import ToolDispatcher
 from core.wake_word import WakeGate, open_listener
 
@@ -141,11 +141,17 @@ class Speaker:
                 self._on_speaking(False)
 
 
-def _shorten(messages: list[dict[str, Any]], full: int = 5) -> list[dict[str, Any]]:
-    """Cut all but the newest tool results, so a long coding task still fits the model's memory."""
-    old = [i for i, m in enumerate(messages) if m["role"] == "tool"][:-full]
-    return [{**m, "content": m["content"][:300] + " … [shortened; call the tool again if you need it]"}
-            if i in old and len(m["content"]) > 400 else m for i, m in enumerate(messages)]
+def _make_room(messages: list[dict[str, Any]], characters: int, full: int = 3) -> None:
+    """Cut old tool results, once the conversation outgrows the model's memory.
+
+    All but the newest are cut together and for good. Cutting a little on every step would make
+    the model server read the whole conversation again each time.
+    """
+    if sum(len(m["content"] or "") for m in messages) <= characters:
+        return
+    for m in [m for m in messages if m["role"] == "tool"][:-full]:
+        if len(m["content"]) > 400:
+            m["content"] = m["content"][:300] + " … [shortened; call the tool again if you need it]"
 
 
 class LocalOrchestrator:
@@ -171,6 +177,7 @@ class LocalOrchestrator:
         self._waiting: dict[str, tuple[str, bool]] = {}   # action id -> (run id, carry on afterwards?)
         self._resume = ""   # run that the next system turn continues
         self._last_reply = ""
+        self._offered: list[str] = []   # tools shown to the model in this conversation
         self.last_user_activity = time.monotonic()
         self.phone_active = False
 
@@ -273,14 +280,19 @@ class LocalOrchestrator:
         if source == "user" and (intent := match_fast_intent(text)):
             return self._instant(text, intent, speak, steps)
 
-        recent = [m["content"] for m in self._history if m["role"] == "user"][-2:]
-        tools: list | None = select_tools(text, recent)
-        new: list[dict[str, Any]] = [{"role": "user", "content": text}]
-        system = {"role": "system", "content": build_system_prompt(text if source != "system" else "")}
+        recent = [m.get("said") or m["content"] for m in self._history if m["role"] == "user"][-2:]
+        tools: list | None = select_tools(text, recent, keep=self._offered)
+        self._offered = [t["function"]["name"] for t in tools]
+        # The context stays in the history as sent, so the model server can reuse everything it has read.
+        context = turn_context(text if source != "system" else "")
+        new: list[dict[str, Any]] = [{"role": "user", "content": context + text, "said": text}]
+        system = {"role": "system", "content": build_system_prompt()}
+        room = 3 * context_tokens() - len(system["content"]) - len(json.dumps(tools))   # about 3 characters a token, to be safe
         for round_no in range(MAX_TOOL_ROUNDS + 1):
             if round_no == MAX_TOOL_ROUNDS or self._stuck(steps):
                 tools = None   # force a final answer
-            content, calls, tools = self._ask([system, *_shorten([*self._history, *new])], tools, speak)
+            _make_room([*self._history, *new], room)
+            content, calls, tools = self._ask([system, *self._history, *new], tools, speak)
             if self._cancel.is_set():
                 self._remember(*new, {"role": "assistant", "content": (content or "") + " [interrupted]"})
                 return content or "Stopped."
@@ -362,6 +374,7 @@ class LocalOrchestrator:
     def _stream(self, messages: list, tools: list | None, speak: bool) -> tuple[str, list]:
         content, calls, said = "", [], ""
         from core.llm_client import get_llm_provider
+        messages = [{k: v for k, v in m.items() if k != "said"} for m in messages]
         if get_llm_provider() == "openai":   # that API wants arguments as a JSON string
             messages = [
                 {**m, "tool_calls": [{"type": "function", "id": c.get("id", ""), "function": {
@@ -437,6 +450,7 @@ class LocalOrchestrator:
         self._resume = ""
         self._history.clear()
         self._dispatcher.outside.clear()
+        self._offered = []
         self._last_reply = ""
 
     def announce(self, text: str) -> None:
@@ -482,6 +496,8 @@ class LocalOrchestrator:
         url, model = await asyncio.to_thread(get_llm_settings)
         if await asyncio.to_thread(ensure_ollama_running):
             self._log(f"SYS: Local model ready ({model}).")
+            # Load it and let it read the instructions now, so the first answer doesn't have to wait for that.
+            threading.Thread(target=warmup_model, args=(build_system_prompt(), select_tools("")), daemon=True).start()
         else:
             self._log(f"SYS: No language model at {url}. Instant commands still work. Install Ollama from "
                       f"https://ollama.com, then run: ollama pull {model}")

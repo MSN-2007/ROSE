@@ -13,16 +13,11 @@ Implements the Dynamic Skill Synthesis & Learning Loop:
 
 from __future__ import annotations
 
-import json
 import logging
 import re
-import subprocess
-import sys
-import tempfile
-import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -78,13 +73,6 @@ class SkillSynthesizer:
                 return k_type, s
 
         return "UNKNOWN", None
-
-    def knows_task(self, query: str) -> tuple[bool, Optional[str]]:
-        """Backwards-compatible helper: returns (knows: bool, skill_id: Optional[str])."""
-        k_type, s = self.classify_knowledge(query)
-        if k_type in ("KNOWN", "LEARNED") and s:
-            return True, s.get("id")
-        return False, None
 
     def research_task(self, task_description: str) -> dict[str, Any]:
         """
@@ -350,10 +338,6 @@ Key-value parameters passed to `run(**kwargs)`.
 
 
 _synthesizer = SkillSynthesizer()
-
-
-def get_skill_synthesizer() -> SkillSynthesizer:
-    return _synthesizer
 
 
 def auto_learn_skill(task_name: str, task_description: str, test_kwargs: Optional[dict] = None) -> dict[str, Any]:

@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #05060d; color: #fff; font-family: system-ui, sans-serif; overflow: hidden }
+  canvas { display: block }
+  #text { position: fixed; left: 24px; bottom: 24px; pointer-events: none }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="text">{{text}}</div>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x05060d);
+const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 2000);
+camera.position.set(0, 6, 14);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+document.body.appendChild(renderer.domElement);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+scene.add(new THREE.HemisphereLight(0xbfd4ff, 0x202030, 1.5));
+const sun = new THREE.DirectionalLight(0xffffff, 3);
+sun.position.set(5, 10, 7);
+sun.castShadow = true;
+scene.add(sun);
+const updates = [];   // functions called every frame as f(time, delta), in seconds
+const keys = new Set();   // keys held down now
+addEventListener('keydown', (e) => { keys.add(e.key); if (e.key.startsWith('Arrow')) e.preventDefault(); });
+addEventListener('keyup', (e) => keys.delete(e.key));
+const score = (text) => { document.getElementById('text').textContent = text; };
+
+{
+{{code}}
+}
+
+let last = 0;
+renderer.setAnimationLoop((ms) => {
+  const time = ms / 1000, delta = Math.min(time - last, 0.1);
+  last = time;
+  for (const update of updates) update(time, delta);
+  controls.update();
+  renderer.render(scene, camera);
+});
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+</script>
+</body>
+</html>

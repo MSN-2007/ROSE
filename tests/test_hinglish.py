@@ -9,7 +9,7 @@ import pytest
 
 from core.fast_intents import match_fast_intent
 from core.hinglish import for_voice, is_hindi, reply_rule
-from core.prompting import build_system_prompt, select_tools
+from core.prompting import select_tools, turn_context
 
 REQUESTS = [
     ("kal subah 7 baje utha dena", "reminder"),
@@ -89,8 +89,8 @@ def test_other_requests_go_to_the_model(text):
 
 def test_replies_use_the_same_script():
     assert "बजे" in match_fast_intent("कितने बजे हैं")[2] and "baje" in match_fast_intent("kitne baje hain")[2]
-    assert "Devanagari script" in build_system_prompt("कल बारिश होगी क्या") and "No Devanagari" in build_system_prompt("kal barish hogi kya")
-    assert "LANGUAGE FOR THIS REPLY" not in build_system_prompt("will it rain tomorrow")
+    assert "Devanagari script" in turn_context("कल बारिश होगी क्या") and "No Devanagari" in turn_context("kal barish hogi kya")
+    assert "LANGUAGE FOR THIS REPLY" not in turn_context("will it rain tomorrow")
 
 
 def test_the_voice_gets_devanagari_for_hindi_words_only():

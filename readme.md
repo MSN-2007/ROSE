@@ -94,6 +94,8 @@ Say what you want built or fixed. ROSE reads the files, writes the change, runs 
 - New files are written straight away. Changes to existing files and every command wait for you, with the exact change shown.
 - After you approve a step, it carries on by itself.
 
+**3D pages.** Ask for a Three.js scene, page or game. ROSE writes the scene, opens it in a hidden browser and fixes errors before saving. The page needs internet to load Three.js.
+
 **How good is it?** That depends on the model. The small models that run on a normal laptop can write scripts and simple pages, and they make mistakes. For the best results, connect a larger hosted model: in Settings, choose an OpenAI-style server, then enter its address, your own API key and a model name. That costs money per use and sends your requests to that service.
 
 ## Talk instead of typing
@@ -227,7 +229,7 @@ When memory passes 90%, suggests what is safe to close. System programs and ROSE
 <p align="center"><img src="docs/images/flow.svg" alt="A request goes from you to the plan, the security broker, the tool and the answer. Risky steps wait for you, and results go back to ROSE until the task is done." width="100%"></p>
 
 1. **You ask.** Simple commands such as "open Spotify" run at once, without the model.
-2. **ROSE plans.** It gets your preferences, the conversation so far, and only the tools that fit. If a skill suits the request, it is pointed out.
+2. **ROSE plans.** It gets your preferences, the conversation so far, the everyday tools and any others that fit. If a skill suits the request, it is pointed out.
 3. **The broker checks.** Every tool call gets a risk level. Low risk runs. High risk waits for you.
 4. **The tool runs,** and the result goes back to ROSE. Steps 2 to 4 repeat until the task is finished, for up to 16 rounds.
 5. **ROSE answers.** The request and its steps are saved, so you can see what happened.
@@ -277,7 +279,7 @@ ROSE learns in four ways:
 - **What works.** When a tool keeps failing, ROSE is told to try another way.
 - **Your hardware.** It keeps your board notes and your ratings of local models.
 
-You can read and delete everything it has learned. This guides the model through its instructions; it does not retrain the model.
+You can read and delete everything it has learned. This guides the model through its instructions; it does not retrain the model. To train one on your own good conversations, you need a graphics card and a few hundred examples: see [LOCAL_MODEL_HANDOFF.md](LOCAL_MODEL_HANDOFF.md). That script has not been tried yet.
 
 ## Use several computers as one
 
@@ -342,7 +344,7 @@ Before you edit, get the latest work so you don't overwrite anyone's:
 git pull --rebase origin main
 ```
 
-The tests use temporary files and mocked services. They do not cover microphones, speakers, a live model or real accounts.
+The tests use temporary files and mocked services. They do not cover microphones, speakers, a live model or real accounts. To measure a real model, run `python -m evals.run`. It asks about 35 requests with stand-in tools, so nothing on your computer changes.
 
 ```text
 main.py          starts everything (--headless, --skill)

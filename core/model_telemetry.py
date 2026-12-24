@@ -15,13 +15,11 @@ Tracks and persists:
 
 from __future__ import annotations
 
-import json
 import logging
 import sqlite3
 import sys
 import threading
 import time
-from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
@@ -34,26 +32,6 @@ def _base_dir() -> Path:
 
 BASE_DIR = _base_dir()
 DB_PATH = BASE_DIR / "memory" / "model_telemetry.db"
-
-
-@dataclass
-class TelemetryEntry:
-    id: Optional[int] = None
-    timestamp: float = 0.0
-    provider: str = "Ollama"          # "Ollama" | "Gemini" | "OpenAI" | "Local"
-    model: str = "llama3.2"
-    route: str = "LOCAL DEFAULT"      # "LOCAL DEFAULT" | "API FALLBACK" | "LOCAL PREFERENCE" | "API REASONING"
-    routing_reason: str = "Default local-first policy"
-    input_tokens: int = 0
-    output_tokens: int = 0
-    total_tokens: int = 0
-    context_tokens: int = 0
-    context_limit: int = 32768
-    latency_ms: float = 0.0
-    status: str = "COMPLETED"         # "IDLE" | "PROCESSING" | "COMPLETED" | "FAILED"
-    is_local: bool = True
-    task_completed_locally: bool = True
-    estimated_cost_usd: float = 0.0
 
 
 class ModelTelemetryManager:
@@ -166,27 +144,6 @@ class ModelTelemetryManager:
             logger.error(f"[Telemetry] Failed to persist request metric: {e}")
 
         self.notify_subscribers()
-
-    def update_context_breakdown(self, breakdown: dict[str, int], limit: int = 32768) -> None:
-        self.context_breakdown = breakdown
-        self.current_context_tokens = sum(breakdown.values())
-        self.current_context_limit = limit
-        self.notify_subscribers()
-
-    def set_active_processing(self, provider: str, model: str, route: str = "LOCAL DEFAULT") -> None:
-        self.current_provider = provider
-        self.current_model = model
-        self.current_route = route
-        self.current_status = "PROCESSING"
-        self.notify_subscribers()
-
-    def set_idle(self) -> None:
-        self.current_status = "IDLE"
-        self.notify_subscribers()
-
-    def register_listener(self, callback: Any) -> None:
-        if callback not in self._listeners:
-            self._listeners.append(callback)
 
     def notify_subscribers(self) -> None:
         data = self.get_telemetry_summary()

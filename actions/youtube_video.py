@@ -2,9 +2,7 @@
 import json
 import re
 import sys
-import time
 import subprocess
-import shutil
 from pathlib import Path
 from datetime import datetime
 from urllib.parse import quote_plus
@@ -33,7 +31,7 @@ try:
 except ImportError:
     _TRANSCRIPT_OK = False
 
-from config import get_os, is_windows, is_mac, is_linux
+from config import is_mac, is_windows
 
 
 def _get_base_dir() -> Path:
@@ -66,6 +64,45 @@ def _open_url(url: str) -> None:
     import webbrowser
     if not webbrowser.open(url):
         print("[YouTube] No browser could be opened.")
+
+
+def _scrape_first_video_url(query: str) -> str | None:
+
+    if not _REQUESTS_OK:
+        return None
+
+    search_url = (
+        f"https://www.youtube.com/results"
+        f"?search_query={quote_plus(query)}"
+        f"&sp={_YT_VIDEO_FILTER}"
+    )
+
+    try:
+        r    = requests.get(search_url, headers=HEADERS, timeout=10)
+        html = r.text
+
+        video_ids = re.findall(r'"videoId":"([A-Za-z0-9_-]{11})"', html)
+
+        seen = set()
+        for vid in video_ids:
+            if vid in seen:
+                continue
+            seen.add(vid)
+
+            if f'/shorts/{vid}' in html:
+                continue
+            return f"https://www.youtube.com/watch?v={vid}"
+
+    except Exception as e:
+        print(f"[YouTube] ⚠️ scrape_first_video_url failed: {e}")
+
+    return None
+
+def _extract_video_id(url: str) -> str | None:
+    match = re.search(
+        r"(?:v=|\/v\/|youtu\.be\/|\/embed\/|\/shorts\/)([A-Za-z0-9_-]{11})", url
+    )
+    return match.group(1) if match else None
 
 
 def _is_valid_youtube_url(url: str) -> bool:

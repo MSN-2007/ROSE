@@ -4,7 +4,6 @@ Power subsystem: shutdown, restart, sleep, lock, brightness
 """
 from __future__ import annotations
 import subprocess
-import sys
 
 
 def shutdown(delay_sec: int = 0) -> str:

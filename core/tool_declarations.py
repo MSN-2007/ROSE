@@ -86,7 +86,7 @@ TOOL_DECLARATIONS = [
     },
     {
         "name": "reminder",
-        "description": "Sets a timed reminder using Task Scheduler.",
+        "description": "Sets a reminder, alarm or wake-up call for one time. Work out the date and time yourself.",
         "parameters": {
             "type": "OBJECT",
             "properties": {
@@ -100,7 +100,7 @@ TOOL_DECLARATIONS = [
     {
         "name": "youtube_video",
         "description": (
-            "Controls YouTube. Use for: playing videos, summarizing a video's content, "
+            "Plays music, songs and videos through YouTube. Also for summarizing a video's content, "
             "getting video info, or showing trending videos."
         ),
         "parameters": {
@@ -322,6 +322,20 @@ TOOL_DECLARATIONS = [
                 "content": {"type": "STRING", "description": "The complete file"}
             },
             "required": ["path", "content"]
+        }
+    },
+    {
+        "name": "write_3d_page",
+        "description": "Makes a 3D web page, animation or game with Three.js and tests it. Call use_skill with build-3d-scene first.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "path": {"type": "STRING", "description": "HTML file inside the workspace, such as solar-system/index.html"},
+                "title": {"type": "STRING", "description": "Page title"},
+                "text": {"type": "STRING", "description": "A few words shown on the page, such as how to play"},
+                "code": {"type": "STRING", "description": "Only the JavaScript that adds things to the scene"}
+            },
+            "required": ["path", "code"]
         }
     },
     {
@@ -793,7 +807,7 @@ TOOL_DECLARATIONS = [
     },
     {
         "name": "schedule_task",
-        "description": "Schedules something for you to do later or repeatedly.",
+        "description": "Schedules something for you to do repeatedly, such as every morning, or once at a later time.",
         "parameters": {
             "type": "OBJECT",
             "properties": {
@@ -825,7 +839,7 @@ TOOL_DECLARATIONS = [
     },
     {
         "name": "read_connector",
-        "description": "Reads recent items from a connected account.",
+        "description": "Reads the user's own mail, calendar, meetings, messages and notes from their connected accounts.",
         "parameters": {
             "type": "OBJECT",
             "properties": {
@@ -870,7 +884,7 @@ TOOL_DECLARATIONS = [
     },
     {
         "name": "smart_home",
-        "description": "Controls or checks Home Assistant devices.",
+        "description": "Controls or checks things in the house: lights, fans, plugs, heating, locks and scenes.",
         "parameters": {
             "type": "OBJECT",
             "properties": {

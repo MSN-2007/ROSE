@@ -31,6 +31,7 @@ _ACTIONS: dict[str, tuple[str, str]] = {
     "code_helper": ("actions.code_helper", "code_helper"),
     **{name: ("actions.coder", name) for name in
        ("list_code", "read_code", "search_code", "write_code", "edit_code", "run_command")},
+    "write_3d_page": ("actions.page_3d", "write_3d_page"),
     "dev_agent": ("actions.dev_agent", "dev_agent"),
     "web_search": ("actions.web_search", "web_search"),
     "file_processor": ("actions.file_processor", "file_processor"),
@@ -139,6 +140,8 @@ class ToolDispatcher:
         elif name in ("write_code", "edit_code", "read_code"):
             verb = {"write_code": "write", "edit_code": "edit", "read_code": "read"}[name]
             return f"{verb.capitalize()} {args.get('path', 'a file')}"   # the preview holds the full change
+        elif name == "write_3d_page":
+            return f"Write the 3D page {args.get('path', '')}".strip()
         elif name == "run_command":
             lead = f"run: {args.pop('command', '?')}"
         elif name == "dev_agent":

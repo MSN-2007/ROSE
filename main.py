@@ -37,7 +37,7 @@ from actions.background_monitor import check_all as monitor_check_all, list_moni
 from actions.proactive import ProactiveEngine
 from actions.security_broker import get_security_broker
 from actions.system_monitor import SystemMonitor
-from core.prompting import build_system_prompt
+from core.prompting import build_system_prompt, turn_context
 from core.tool_declarations import TOOL_DECLARATIONS
 from core.tool_dispatcher import ToolDispatcher
 from memory.config_manager import cloud_allowed, get_brief_enabled, get_gemini_key, get_mode, load_api_keys, update_config
@@ -272,7 +272,7 @@ class RoseApp:
             response_modalities=["AUDIO"],
             output_audio_transcription={},
             input_audio_transcription={},
-            system_instruction=build_system_prompt(),
+            system_instruction=turn_context() + build_system_prompt(),
             tools=[{"function_declarations": TOOL_DECLARATIONS}],
             session_resumption=types.SessionResumptionConfig(),
             speech_config=types.SpeechConfig(

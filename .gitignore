@@ -47,3 +47,8 @@ mobile/android/**/build/
 mobile/android/local.properties
 *.keystore
 *.jks
+
+# Training examples come from private chats; models are large
+training/data/
+training/out/
+evals/pages/

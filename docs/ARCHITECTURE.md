@@ -40,8 +40,8 @@ sequenceDiagram
 |---|---|---|
 | Input | `main.py`, `submit()` | Text, voice, dashboard and scheduled requests all arrive here |
 | Quick commands | `core/fast_intents.py` | "Open Spotify" or "volume 40" skip the model |
-| Prompt | `core/prompting.py` | Adds the date, facts about you, learned rules, the skill list and tools that keep failing |
-| Tool choice | `core/prompting.py`, `select_tools()` | Offers at most 16 tools, because small models get lost with more |
+| Prompt | `core/prompting.py` | A fixed part (rules, facts about you, skills) that the model reads once, and a short note per request with the time and a fitting skill |
+| Tool choice | `core/prompting.py`, `select_tools()` | Offers 16 everyday tools and adds others only when they fit better. A changed tool list makes the model read the whole prompt again |
 | Agent loop | `core/local_orchestrator.py` | Asks the model, runs its tool calls, returns the results, up to 16 rounds |
 | Gate | `core/tool_dispatcher.py`, `actions/security_broker.py` | Every call gets a tier. Tiers 2 and 3 wait for you |
 | Record | `actions/trace_logger.py` | Saves the request and each step |
@@ -56,7 +56,7 @@ In Gemini mode, Google's live model replaces the agent loop. Tools still go thro
 | Tool arguments are not valid JSON | Nothing runs. The model is told to send them again |
 | You press Stop | Remaining calls are skipped and the run is marked stopped |
 | A skill needs a tool that wasn't offered | Loading the skill adds the tools it names |
-| A long task fills the model's memory | Older tool results are shortened, and your request always stays |
+| A long task fills the model's memory | Older tool results are shortened together, once, and your request always stays |
 | ROSE closes while a step waits | The step is dropped, never run later. The run is marked stopped |
 
 ## The gate
@@ -218,4 +218,4 @@ flowchart LR
 
 ## What the tests don't cover
 
-`python run_tests.py` uses temporary files and stand-ins for every outside service. It does not test real language models, microphones, speakers, accounts, Tailscale, exo, phones, Windows or macOS.
+`python run_tests.py` uses temporary files and stand-ins for every outside service. `python -m evals.run` measures a real language model. The tests do not cover microphones, speakers, accounts, Tailscale, exo, phones, Windows or macOS.

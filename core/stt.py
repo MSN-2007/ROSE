@@ -4,7 +4,6 @@ Speech-to-Text engines for MARK XL.
 Whisper  – offline transcription via faster-whisper (VAD-buffered)
 Vosk     – offline streaming transcription (lighter)
 """
-import json
 import threading
 from typing import Any
 
@@ -37,7 +36,6 @@ class WhisperSTT:
         self._mixed = language == MIXED     # English, Hindi or both in one sentence
         self._language = None if (not language or language.strip().lower() == "auto") else language.strip().lower()
         try:
-            import os
             from faster_whisper import WhisperModel
             print(f"[STT] Loading Whisper '{model_name}'…")
             try:
@@ -79,26 +77,3 @@ class WhisperSTT:
             vad_filter=True,
             vad_parameters={"min_silence_duration_ms": 300},
         )
-
-
-class VoskSTT:
-    """Streaming transcription using Vosk."""
-
-    def __init__(self, model_path: str | None = None, language: str = "en-us"):
-        from vosk import Model, KaldiRecognizer
-        print("[STT] Loading Vosk model…")
-        if model_path:
-            model = Model(model_path)
-        else:
-            lang  = language.strip().lower() if language and language.strip().lower() != "auto" else "en-us"
-            model = Model(lang=lang)
-        self._rec = KaldiRecognizer(model, 16000)
-        print("[STT] Vosk ready.")
-
-    def process_chunk(self, audio_bytes: bytes) -> tuple[str, bool]:
-        """Feed raw int16 LE PCM bytes. Returns (text, is_final)."""
-        if self._rec.AcceptWaveform(audio_bytes):
-            result = json.loads(self._rec.Result())
-            return result.get("text", ""), True
-        partial = json.loads(self._rec.PartialResult())
-        return partial.get("partial", ""), False

@@ -9,8 +9,11 @@ Agents: only build items under "Core roadmap." Items under "Proposed additions" 
 - [x] Local STT pipeline (faster-whisper) (not yet tried on real audio hardware)
 - [x] Local TTS pipeline: Kokoro, and an optional XTTS v2 cloned voice (the model itself has not been run yet) (ref: core/tts.py)
 - [x] Local LLM serving via Ollama, single-node
+- [~] Model test for tools, conversation and Three.js; only the tool part has been run (ref: evals/run.py)
+- [~] Fine-tuning on good conversations: export is tested, training has not been run (ref: training/)
+- [x] Three.js pages, tested in a hidden browser before saving (ref: actions/page_3d.py)
 - [x] Hybrid keyboard text and voice input (ref: Mark-L)
-- [x] Hindi and Hinglish requests, instant commands and replies, typed (not yet tried with a real language model)
+- [x] Hindi and Hinglish requests, instant commands and replies, typed (tried with Qwen3.5 4B)
 - [~] Spoken Hinglish: setting and Hindi voice are built, but the default speech model is too weak and the voice is untested
 - [x] Silent auto language detection & adaptation (ref: Mark-L)
 
@@ -44,7 +47,7 @@ Agents: only build items under "Core roadmap." Items under "Proposed additions" 
 
 ## Phase 4 — Cluster, Agents & Data Connectors
 - [~] `exo` cluster: ROSE finds it, loads a model across the computers and uses it (tested against a stand-in; not yet tried on the 4x M5) (ref: core/cluster.py)
-- [~] Written but not connected to anything yet: compute-aware job scheduler for cluster (queues heavy jobs for idle time) (ref: compute_scheduler.py)
+- [ ] Queue heavy jobs for idle time (an unused draft was removed)
 - [x] Task scheduler — cron/interval/once scheduled background execution (ref: OpenJarvis scheduler)
 - [x] Personal data source connectors — Gmail, GCalendar, Slack, Notion, RSS, Obsidian, Home Assistant (GDrive not built) (ref: OpenJarvis connectors)
 - [x] Deep research agent — multi-hop query decomposition, source citation & verification (ref: OpenJarvis deep_research)

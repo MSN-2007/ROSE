@@ -5,7 +5,6 @@ Searches academic literature (arXiv, Semantic Scholar), parses paper abstracts a
 and extracts core problem statements, novel contributions, benchmarks, and limitations.
 """
 
-import json
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET

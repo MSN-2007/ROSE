@@ -103,13 +103,16 @@ def test_task_carries_on_after_the_last_approval(dispatcher):
 
 
 def test_long_task_keeps_its_request_and_shortens_old_results(dispatcher):
-    from core.local_orchestrator import MAX_HISTORY, LocalOrchestrator, _shorten
+    from core.local_orchestrator import MAX_HISTORY, LocalOrchestrator, _make_room
     o = LocalOrchestrator({"tts_engine": "off"}, dispatcher)
-    turn = [{"role": "user", "content": "fix it"}] + [{"role": "tool", "content": "x" * 5000}] * (MAX_HISTORY + 5)
+    turn = [{"role": "user", "content": "fix it"}] + [{"role": "tool", "content": "x" * 5000} for _ in range(MAX_HISTORY + 5)]
     o._remember({"role": "user", "content": "earlier"}, {"role": "assistant", "content": "ok"})
     o._remember(*turn)
     assert o._history[0]["content"] == "fix it"
-    short = _shorten(o._history)
+    _make_room(o._history, 10**6)
+    assert len(o._history[1]["content"]) == 5000   # nothing is cut while there is room
+    _make_room(o._history, 1000)
+    short = o._history
     assert len(short[1]["content"]) < 400
     assert len(short[-1]["content"]) == 5000
 

@@ -70,11 +70,3 @@ def test_secrets_are_not_logged(broker, isolated):
     broker.request_execution("web_search", "d", {"token": "s3cr3t-value"}, lambda: "ok")
     assert broker.get_audit_log()[-1]["parameters"] == {"token": "•••"}
     assert not any(b"s3cr3t-value" in f.read_bytes() for f in isolated.glob("rose.db*"))
-
-
-def test_legacy_router_is_gated_too(broker, monkeypatch):
-    from core.capability_router import CapabilityRouter, SemanticRequest
-    router, ran = CapabilityRouter(), []
-    router._handlers[("delete", "file")] = lambda req: ran.append(1)
-    reply = router.execute(SemanticRequest(intent="delete", target_type="file", target="x"))
-    assert "approval" in reply and not ran

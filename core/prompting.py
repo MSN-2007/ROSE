@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from core.agent_skills import match_skill, skills_prompt
+from core.agent_skills import match_skill, skill_tools, skills_prompt, without_file_names
 from core.hinglish import meaning, reply_rule
 from core.learning import lessons_prompt, reliability_prompt
 from core.tool_declarations import openai_schema
@@ -21,8 +21,13 @@ PROMPT_PATH = Path(__file__).resolve().parent / "prompt.txt"
 _FALLBACK = "You are ROSE, a personal assistant. Be concise. Use your tools; never pretend an action happened."
 
 
-def build_system_prompt(request: str = "") -> str:
-    """The full system prompt. With a request, a skill that clearly fits it is pointed out."""
+def build_system_prompt(personal: bool = True) -> str:
+    """The part of the prompt that stays the same from one request to the next.
+
+    A model server reads a prompt once and reuses it for as long as its beginning is unchanged.
+    Anything that changes per request belongs in turn_context(), or every reply gets slower.
+    personal=False leaves out what ROSE knows about the user and this computer.
+    """
     cfg = load_api_keys()
     name = str(cfg.get("assistant_name") or "ROSE").strip()
     user = str(cfg.get("user_name") or "").strip()
@@ -30,40 +35,47 @@ def build_system_prompt(request: str = "") -> str:
         base = PROMPT_PATH.read_text(encoding="utf-8")
     except OSError:
         base = _FALLBACK
-    address = (f"Call the user '{user}'." if user and user.lower() != "sir"
-               else "Be direct and natural. Do not call the user 'sir'.")
+    address = f"Call the user '{user}' now and then." if user and user.lower() != "sir" else ""
+    if not personal:
+        return "\n".join([f"Your name is {name}.\n", base, skills_prompt()])
     from actions.coder import workspace
     parts = [
-        f"[CURRENT DATE & TIME]\nIt is {datetime.now().astimezone():%A, %d %B %Y, %H:%M (UTC%z)}.\n",
-        f"[IDENTITY]\nYour name is {name}. {address}\n",
-        f"[CODE WORKSPACE]\n{workspace()}\n",
-        base, format_memory_for_prompt(load_memory()), lessons_prompt(), reliability_prompt(), skills_prompt(),
+        f"Your name is {name}. {address}\n", base, f"[CODE WORKSPACE]\n{workspace()}\n", skills_prompt(),
+        reliability_prompt(), lessons_prompt(), format_memory_for_prompt(load_memory()),
     ]
-    if rule := reply_rule(request):
-        parts.append(rule)
-    if request and (skill := match_skill(f"{request} {meaning(request)}")):
-        parts.append(f"[THIS REQUEST]\nThe skill '{skill}' looks right for it. If you agree, call use_skill with that name first.\n")
     return "\n".join(p for p in parts if p)
 
 
-CODING = ("code script python javascript html css java function class bug program run error traceback test build project "
+def turn_context(request: str = "") -> str:
+    """What changes per request: the time, the reply language and a skill that fits. Goes in front of the message."""
+    parts = [f"It is {datetime.now().astimezone():%A, %d %B %Y, %H:%M (UTC%z)}."]
+    if rule := reply_rule(request):
+        parts.append(rule.strip())
+    if request and (skill := match_skill(f"{request} {meaning(request)}")):
+        parts.append(f"The skill '{skill}' looks right for this. If you agree, call use_skill with that name first.")
+    return "[Context: " + "\n".join(parts) + "]\n"
+
+
+CODING = ("code script python javascript js threejs webgl html css java function class bug program run error traceback test build project "
           "app website game repository repo fix refactor debug install git commit folder api file compile approval")
-_ALWAYS = {"open_app", "web_search", "use_skill", "save_memory", "learn_lesson", "computer_settings", "file_controller"}
+# Offered every time, in this order, so the start of the prompt doesn't change between requests.
+_ALWAYS = ("open_app", "web_search", "computer_settings", "file_controller", "reminder", "weather_report", "smart_home", "youtube_video",
+           "send_message", "schedule_task", "read_connector", "recall_chats", "system_status", "use_skill", "save_memory", "learn_lesson")
 _HINTS = {
     "weather_report": "weather rain temperature forecast hot cold sunny umbrella",
     "reminder": "remind reminder alarm timer",
-    "schedule_task": "schedule every daily weekly morning automatically recurring cron later remind tomorrow",
+    "schedule_task": "schedule every daily weekly morning automatically recurring cron later monday tuesday wednesday thursday friday saturday sunday",
     "send_message": "message whatsapp telegram text send tell",
     "youtube_video": "youtube video play song music watch",
     "screen_process": "screen see look camera looking showing",
     "browser_control": "browser website page click tab site navigate google go",
     "system_status": "cpu ram memory gpu slow performance battery system",
     "deep_research": "research report compare investigate sources study",
-    "knowledge_search": "document documents notes files my pdf paper knowledge",
+    "knowledge_search": "document documents notes files pdf paper knowledge contract agreement policy",
     "recall_chats": "earlier before previous last yesterday week month continue resume remember chat conversation discussed talked",
     "knowledge_index": "index add documents folder knowledge",
     "obsidian": "obsidian note notes vault journal daily",
-    "daily_briefing": "briefing brief day morning evening today",
+    "daily_briefing": "briefing brief",
     "read_connector": "mail email inbox calendar meeting event slack telegram whatsapp discord matrix signal webhook notion news feed agenda",
     "send_connector_message": "slack telegram whatsapp discord matrix signal webhook n8n send message channel room notify post",
     "smart_home": "light lights lamp thermostat heating door lock home fan scene plug",
@@ -71,12 +83,13 @@ _HINTS = {
     "generate_image": "image picture draw generate art illustration",
     "ocr": "read text image screenshot screen ocr",
     **dict.fromkeys(("write_code", "read_code", "edit_code", "run_command", "list_code", "search_code"), CODING),
+    "write_3d_page": "threejs js webgl",
     "code_helper": "explain code",
     "dev_agent": "scaffold",
     "run_skill": "calculate convert unit units arxiv paper bitcoin crypto speed test backup github skill",
     "list_skills": "skill skills can",
-    "learn_skill": "learn teach skill new",
-    "create_skill": "learn teach skill how steps",
+    "learn_skill": "learn teach skill",
+    "create_skill": "learn teach skill steps",
     "flight_finder": "flight flights fly airport ticket",
     "file_processor": "file pdf document summarize image audio video convert",
     "computer_control": "type click mouse press keyboard screenshot scroll",
@@ -93,16 +106,26 @@ def tools_named(names: set[str]) -> list[dict[str, Any]]:
     return [t for t in openai_schema() if t["function"]["name"] in names]
 
 
-def select_tools(text: str, recent: list[str] | None = None, limit: int = 16) -> list[dict[str, Any]]:
-    """The tools most relevant to a request. Forty schemas would swamp a small local model."""
+def select_tools(text: str, recent: list[str] | None = None, extra: int = 8, keep: list[str] | None = None) -> list[dict[str, Any]]:
+    """The everyday tools, then those a request hints at. Fifty schemas would swamp a small local model.
+
+    `keep` names tools offered earlier in the conversation. They stay in place, so the prompt can be reused.
+    """
     said = [text, *(recent or [])]
-    words = set(re.findall(r"[a-z]+", " ".join([*said, *map(meaning, said)]).lower()))
+    words = set(re.findall(r"[a-z]+", without_file_names(" ".join([*said, *map(meaning, said)])).lower()))
     words |= {w[:-1] for w in words if w.endswith("s")}
+    schemas = {t["function"]["name"]: t for t in openai_schema()}
+
+    skill = match_skill(f"{text} {meaning(text)}")
+    needed = skill_tools(skill) if skill else set()
 
     def score(name: str) -> int:
-        if name in _ALWAYS:
-            return 100
-        return len(words & set(_HINTS.get(name, "").split())) * 2 + len(words & set(name.split("_")))
+        return 3 * (name in needed) + 2 * len(words & set(_HINTS.get(name, "").split())) + len(words & set(name.split("_")))
 
-    ranked = sorted(((score(t["function"]["name"]), t) for t in openai_schema()), key=lambda p: -p[0])
-    return [t for points, t in ranked if points > 0][:limit]
+    kept = [n for n in keep or [] if n in schemas and n not in _ALWAYS]
+    # A new tool near the start makes the model read everything after it again, so one is added only if it fits better.
+    enough = max(2, *map(score, _ALWAYS))
+    hinted = sorted((n for n in schemas if n not in _ALWAYS and n not in kept and score(n) >= enough), key=lambda n: -score(n))[:extra]
+    if len(kept) + len(hinted) > 2 * extra:
+        kept = []   # the topic moved on; start again rather than grow without end
+    return [schemas[n] for n in (*_ALWAYS, *kept, *hinted) if n in schemas]

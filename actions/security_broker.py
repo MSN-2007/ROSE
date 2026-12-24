@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 import logging
 import threading
-import time
 import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -86,7 +85,6 @@ class SecurityBroker:
         "ocr":                    0,
         "daily_briefing":         0,
         "read_connector":         0,
-        "check_presence":         0,
         # Skills (all read-only)
         "calculator":             0,
         "unit_converter":         0,
@@ -139,6 +137,7 @@ class SecurityBroker:
         "send_connector_message": 2,   # external Slack/Telegram/WhatsApp message
         "computer_control":       2,   # mouse/keyboard automation
         "write_code":             2,   # a new file inside the workspace → Tier 1
+        "write_3d_page":          2,   # the same rule as write_code
         "edit_code":              2,
         "run_command":            2,   # shell command in the workspace
         "code_helper":            2,   # write/run code
@@ -193,10 +192,6 @@ class SecurityBroker:
         """fn(event, entry, result); event is pending|executed|failed|rejected|expired."""
         if fn not in self._listeners:
             self._listeners.append(fn)
-
-    def remove_listener(self, fn: Callable[[str, dict[str, Any], Any], None]) -> None:
-        if fn in self._listeners:
-            self._listeners.remove(fn)
 
     def _emit(self, event: str, entry: ActionLogEntry, result: Any = None) -> None:
         for fn in list(self._listeners):
@@ -286,9 +281,12 @@ class SecurityBroker:
                 return 0
             return 1 if action in self._CONTROL_LIGHT else 2
 
-        if tool_name == "write_code":
+        if tool_name in ("write_code", "write_3d_page"):
             from actions.coder import tier
-            return tier(tool_name, params)
+            if tool_name == "write_3d_page":
+                from actions.page_3d import target
+                params = {"path": target(params)}
+            return tier("write_code", params)
 
         if tool_name == "code_helper":
             return 0 if action == "explain" else 2
@@ -465,6 +463,10 @@ class SecurityBroker:
                 "spoken_summary": f"I'd like to {action or 'interact'} on {url}. Please review it first.",
             }
 
+        if tool_name == "write_3d_page":
+            from actions.page_3d import render, target as page_path
+            tool_name, params = "write_code", {"path": page_path(params), "content": render(params)}
+
         if tool_name in ("write_code", "edit_code", "run_command"):
             from actions.coder import preview
             target = params.get("path") or "a command"
@@ -520,42 +522,6 @@ class SecurityBroker:
             "description": description or f"Execute {tool_name}",
             "parameters": redact(parameters),
             "spoken_summary": f"I have staged the action {tool_name}. Please confirm to execute.",
-        }
-
-    def stage_action(
-        self,
-        tool_name: str,
-        preview_type: str,
-        preview_data: dict[str, Any],
-        description: str,
-        parameters: dict[str, Any] | None = None,
-        execute_fn: Callable[[], Any] | None = None,
-    ) -> dict[str, Any]:
-        """
-        Explicitly stage an action into Phase 2 (PREPARE) for interactive user review.
-        """
-        action_id = str(uuid.uuid4())[:8]
-        tier = self.classify_tier(tool_name, parameters)
-        preview_data["type"] = preview_type
-        spoken_summary = preview_data.get("spoken_summary") or f"I've staged {description} on your dashboard."
-
-        entry = ActionLogEntry(
-            id=action_id,
-            tool_name=tool_name,
-            tier=tier,
-            description=description,
-            parameters=parameters or {},
-            status="pending",
-            preview=preview_data,
-            spoken_summary=spoken_summary,
-        )
-        self._add_pending(entry, execute_fn)
-        return {
-            "ok": True,
-            "action_id": action_id,
-            "tier": tier,
-            "preview": preview_data,
-            "spoken_summary": spoken_summary,
         }
 
     def approve_action(self, action_id: str, approver: str = "user_ui") -> dict[str, Any]:

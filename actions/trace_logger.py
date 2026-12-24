@@ -11,7 +11,7 @@ import json
 import time
 import uuid
 from contextvars import ContextVar
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
@@ -108,13 +108,6 @@ class TraceLogger:
         return {r["skill"]: dict(r) for r in get_db().all(
             "SELECT skill, count(*) AS uses, sum(status='done') AS finished, max(started) AS last_used "
             "FROM runs WHERE skill<>'' GROUP BY skill")}
-
-    def export_dspy_dataset(self) -> list[dict[str, Any]]:
-        """Steps as training examples for prompt optimisation."""
-        return [{"example_id": t["trace_id"], "input_parameters": t["parameters"], "tool_selected": t["tool_name"],
-                 "execution_output": t["result"], "latency_ms": t["latency_ms"], "tier": t["tier"]}
-                for t in self.get_recent_traces(15000)]
-
 
 _trace_logger_instance = TraceLogger()
 

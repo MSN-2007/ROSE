@@ -481,10 +481,6 @@ class TTSPlayer:
         self._playing = False
         self._lock    = threading.Lock()
 
-    @property
-    def is_playing(self) -> bool:
-        return self._playing
-
     def speak(
         self,
         text:     str,

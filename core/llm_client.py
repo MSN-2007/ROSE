@@ -22,13 +22,17 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Callable, Generator
+from typing import Generator
 
 import requests
 
 # Matches a sentence boundary: [.!?] followed by whitespace, or a blank line.
 # Avoids splitting on decimals (3.5) because those have no space after the dot.
 _SENT_END = re.compile(r'(?<=[.!?])\s+|(?<=\n)\s*\n')
+
+# Without a graphics card, loading a model and reading a long prompt can take minutes before the first word.
+REPLY_TIMEOUT = 600
+
 
 def get_base_dir() -> Path:
     if getattr(sys, "frozen", False):
@@ -41,7 +45,7 @@ CONFIG_PATH = BASE_DIR / "config" / "api_keys.json"
 
 _DEFAULTS = {
     "llm_url":      "http://localhost:11434",
-    "llm_model":    "llama3.2",
+    "llm_model":    "qwen3.5:4b",
     "llm_provider": "ollama",   # "ollama" | "openai"
 }
 
@@ -122,7 +126,7 @@ def ensure_ollama_running(timeout: int = 15) -> bool:
     return False
 
 
-def warmup_model(system_prompt: str | None = None) -> bool:
+def warmup_model(system_prompt: str | None = None, tools: list | None = None) -> bool:
     """
     Pre-load the model AND prime Ollama's KV prefix cache.
 
@@ -146,6 +150,9 @@ def warmup_model(system_prompt: str | None = None) -> bool:
         messages.append({"role": "system", "content": system_prompt})
     messages.append({"role": "user", "content": "hi"})
 
+    if provider == "openai" and tools is not None and not is_local_url(url):
+        return True   # a hosted model has nothing to load, and the request would cost money
+
     if provider == "openai":
         # OpenAI-compatible: just fire a minimal request to ensure the model is loaded.
         # No keep_alive or KV-cache priming available — server manages this internally.
@@ -156,7 +163,7 @@ def warmup_model(system_prompt: str | None = None) -> bool:
             "max_tokens": 1,
         }
         try:
-            resp = requests.post(f"{url}/v1/chat/completions", json=payload, timeout=180)
+            resp = requests.post(f"{url}/v1/chat/completions", json=payload, timeout=REPLY_TIMEOUT, headers=llm_headers())
             resp.raise_for_status()
             print(f"[LLM] '{model}' ready (OpenAI-compatible server).")
             return True
@@ -170,11 +177,14 @@ def warmup_model(system_prompt: str | None = None) -> bool:
         "messages":   messages,
         "stream":     False,
         "keep_alive": -1,
+        **_thinking(),
         # This is safe even without a GPU — Ollama silently ignores if n_gpu_layers=0
-        "options":    {"num_predict": 1, "num_ctx": _context_tokens()},
+        "options":    _options(1),
     }
+    if tools:
+        payload["tools"] = tools
     try:
-        resp = requests.post(f"{url}/api/chat", json=payload, timeout=180)
+        resp = requests.post(f"{url}/api/chat", json=payload, timeout=REPLY_TIMEOUT)
         resp.raise_for_status()
         print(f"[LLM] '{model}' loaded and KV cache primed.")
         return True
@@ -183,46 +193,28 @@ def warmup_model(system_prompt: str | None = None) -> bool:
         return False
 
 
-def check_model_available(log: Callable | None = None) -> bool:
-    """
-    Returns True if the configured model is already pulled in Ollama.
-    Logs an actionable warning (to console + optional UI callback) if not.
-    Always returns True for non-Ollama providers (cannot inspect their model list).
-    """
-    if get_llm_provider() != "ollama":
-        return True
-
-    url, model = get_llm_settings()
-    try:
-        resp = requests.get(f"{url}/api/tags", timeout=5)
-        resp.raise_for_status()
-        pulled = [m.get("name", "") for m in resp.json().get("models", [])]
-        model_base = model.split(":")[0]
-        found = any(
-            m == model or m == model_base or m.startswith(model_base + ":")
-            for m in pulled
-        )
-        if not found:
-            available = ", ".join(pulled) if pulled else "none"
-            warn = (
-                f"WRN: Model '{model}' is not pulled in Ollama.\n"
-                f"     Available: {available}\n"
-                f"     Fix: ollama pull {model}"
-            )
-            print(warn)
-            if log:
-                log(f"WRN: '{model}' not found — run: ollama pull {model}")
-        return found
-    except Exception:
-        return True   # Ollama might still be starting up; non-blocking
-
-
 _cached_resolved_model: tuple[str, str, str] | None = None   # (url, configured model, resolved model)
 CONTEXT_TOKENS   = 8192   # Ollama's default window can cut off the prompt; override with llm_context
 MAX_REPLY_TOKENS = 4096   # a tool call can hold a whole file
 
 
-def _context_tokens() -> int:
+def _thinking() -> dict[str, bool]:
+    """Newer models think at length before every answer, which takes a minute on a normal computer. Off unless chosen."""
+    return {"think": True} if _load_config().get("llm_thinking") else {"think": False}
+
+
+def _options(reply_tokens: int = MAX_REPLY_TOKENS) -> dict[str, float]:
+    """The same for every request: Ollama reloads the model when the window or batch size changes."""
+    return {
+        "num_predict": reply_tokens, "num_ctx": context_tokens(),
+        # Newer models can only pick up reading again from one batch before the end of the last prompt. With the
+        # usual 512 to 1024 every reply re-reads that much, about 15 s without a graphics card. With 128 it is 3 s.
+        "num_batch": 128,
+        "temperature": 0.5,   # steadier tool arguments than the usual 0.8, still lively in conversation
+    }
+
+
+def context_tokens() -> int:
     try:
         return max(2048, int(_load_config().get("llm_context") or CONTEXT_TOKENS))
     except (TypeError, ValueError):
@@ -256,7 +248,7 @@ def get_llm_settings() -> tuple[str, str]:
                             _cached_resolved_model = (url, model, p)
                             return url, p
                     # 3. Fallback to best installed model
-                    for preferred in ("llama3:latest", "qwen2.5:7b", "mistral:latest", "gemma3:4b"):
+                    for preferred in ("qwen3.5:9b", "qwen3.5:4b", "qwen2.5:7b", "llama3:latest", "mistral:latest", "gemma3:4b"):
                         if preferred in pulled:
                             _cached_resolved_model = (url, model, preferred)
                             return url, preferred
@@ -279,113 +271,11 @@ def is_local_url(url: str) -> bool:
     return (urlparse(url).hostname or "localhost") in ("localhost", "127.0.0.1", "::1", "0.0.0.0")
 
 
-def call_llm(
-    messages: list,
-    tools:    list | None = None,
-    timeout:  int = 120,
-) -> dict:
-    """
-    Non-streaming chat request.  Routes to Ollama or OpenAI-compatible backend.
-
-    Returns:
-        {"content": str, "tool_calls": list}
-    """
-    url, model = get_llm_settings()
-    provider   = get_llm_provider()
-
-    if provider == "openai":
-        endpoint = f"{url}/v1/chat/completions"
-        payload: dict = {
-            "model":      model,
-            "messages":   messages,
-            "stream":     False,
-            "max_tokens": MAX_REPLY_TOKENS,
-        }
-        if tools:
-            payload["tools"]       = tools
-            payload["tool_choice"] = "auto"
-        try:
-            resp = requests.post(endpoint, json=payload, timeout=timeout, headers=llm_headers())
-            resp.raise_for_status()
-            choice = resp.json().get("choices", [{}])[0]
-            msg    = choice.get("message", {})
-            # OpenAI tool_calls format → normalise to Ollama-style
-            raw_tc  = msg.get("tool_calls") or []
-            tc_list = [
-                {
-                    "id":       t.get("id", ""),
-                    "function": {
-                        "name":      t["function"]["name"],
-                        "arguments": (
-                            json.loads(t["function"]["arguments"])
-                            if isinstance(t["function"].get("arguments"), str)
-                            else t["function"].get("arguments", {})
-                        ),
-                    },
-                }
-                for t in raw_tc
-            ]
-            return {
-                "content":    (msg.get("content") or "").strip(),
-                "tool_calls": tc_list,
-            }
-        except Exception as e:
-            raise RuntimeError(f"OpenAI-compatible LLM call failed: {e}")
-
-    # ── Ollama ──────────────────────────────────────────────────────────────
-    endpoint = f"{url}/api/chat"
-    payload = {
-        "model":      model,
-        "messages":   messages,
-        "stream":     False,
-        "keep_alive": -1,
-        "options":    {"num_predict": MAX_REPLY_TOKENS, "num_ctx": _context_tokens()},
-    }
-    if tools:
-        payload["tools"] = tools
-
-    try:
-        resp = requests.post(endpoint, json=payload, timeout=timeout)
-        resp.raise_for_status()
-        data = resp.json()
-        msg  = data.get("message", {})
-        return {
-            "content":    (msg.get("content") or "").strip(),
-            "tool_calls": msg.get("tool_calls") or [],
-        }
-    except requests.exceptions.ConnectionError as e:
-        print(f"[LLM] ConnectionError — trying to restart Ollama… ({e})")
-        if ensure_ollama_running():
-            try:
-                resp = requests.post(endpoint, json=payload, timeout=timeout)
-                resp.raise_for_status()
-                data = resp.json()
-                msg  = data.get("message", {})
-                return {
-                    "content":    (msg.get("content") or "").strip(),
-                    "tool_calls": msg.get("tool_calls") or [],
-                }
-            except Exception:
-                pass
-        raise RuntimeError(
-            f"Cannot connect to Ollama at {url}. "
-            "Make sure Ollama is installed and run: ollama serve"
-        )
-    except requests.exceptions.Timeout:
-        raise RuntimeError("Ollama request timed out after 120 s.")
-    except requests.exceptions.HTTPError as e:
-        print(f"[LLM] HTTPError: {e.response.status_code} — {e.response.text[:200]}")
-        raise RuntimeError(f"Ollama HTTP error: {e.response.status_code} {e.response.text[:200]}")
-    except Exception as e:
-        print(f"[LLM] Unexpected error: {type(e).__name__}: {e}")
-        raise RuntimeError(f"LLM call failed: {e}")
-
-
 def call_llm_text(
     prompt:  str,
     system:  str | None = None,
     model:   str | None = None,
-    timeout: int = 120,
+    timeout: int = REPLY_TIMEOUT,
     images:  list[str] | None = None,
 ) -> str:
     """
@@ -419,7 +309,7 @@ def call_llm_text(
         user_msg["images"] = images
     messages.append(user_msg)
 
-    payload = {"model": m, "messages": messages, "stream": False, "keep_alive": -1, "options": {"num_predict": 4096, "num_ctx": _context_tokens()}}
+    payload = {"model": m, "messages": messages, "stream": False, "keep_alive": -1, **_thinking(), "options": _options()}
 
     t0 = time.time()
     try:
@@ -439,7 +329,7 @@ def call_llm_text(
                 input_tokens=in_t,
                 output_tokens=out_t,
                 context_tokens=in_t,
-                context_limit=_context_tokens(),
+                context_limit=context_tokens(),
                 latency_ms=lat_ms,
                 status="COMPLETED",
                 is_local=True,
@@ -582,7 +472,7 @@ def _stream_openai(
 def call_llm_stream(
     messages: list,
     tools:    list | None = None,
-    timeout:  int = 120,
+    timeout:  int = REPLY_TIMEOUT,
 ) -> Generator[dict, None, None]:
     """
     Streaming chat request.  Routes to Ollama or OpenAI-compatible backend.
@@ -607,7 +497,8 @@ def call_llm_stream(
         "messages":   messages,
         "stream":     True,
         "keep_alive": -1,
-        "options":    {"num_predict": MAX_REPLY_TOKENS, "num_ctx": _context_tokens()},
+        **_thinking(),
+        "options":    _options(),
     }
     if tools:
         payload["tools"] = tools
@@ -666,7 +557,7 @@ def call_llm_stream(
                             input_tokens=in_tokens,
                             output_tokens=out_tokens,
                             context_tokens=in_tokens,
-                            context_limit=_context_tokens(),
+                            context_limit=context_tokens(),
                             latency_ms=lat_ms,
                             status="COMPLETED",
                             is_local=True,
@@ -698,7 +589,7 @@ def call_llm_stream(
             "Make sure Ollama is installed and run: ollama serve"
         )
     except requests.exceptions.Timeout:
-        raise RuntimeError("Ollama stream timed out.")
+        raise RuntimeError("The language model took too long to answer.")
     except requests.exceptions.HTTPError as e:
         raise RuntimeError(f"Ollama HTTP error: {e.response.status_code} {e.response.text[:200]}")
     except Exception as e:

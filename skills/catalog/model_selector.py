@@ -53,6 +53,8 @@ MODEL_CATALOG: list[dict[str, Any]] = [
     {"model": "deepseek-r1:8b", "tasks": ["reasoning", "research"], "vram_gb": 5.5, "ram_gb": 8.0, "quality": 81, "quant": "Q4_K_M"},
     {"model": "deepseek-r1:1.5b", "tasks": ["reasoning", "fast"], "vram_gb": 1.5, "ram_gb": 3.0, "quality": 65, "quant": "Q4_K_M"},
     # General Chat & Summarization
+    {"model": "qwen3.5:9b", "tasks": ["chat", "summarization", "research"], "vram_gb": 7.5, "ram_gb": 12.0, "quality": 91, "quant": "Q4_K_M"},
+    {"model": "qwen3.5:4b", "tasks": ["chat", "fast", "summarization"], "vram_gb": 4.0, "ram_gb": 7.0, "quality": 84, "quant": "Q4_K_M"},
     {"model": "qwen2.5:14b", "tasks": ["chat", "summarization", "research"], "vram_gb": 9.5, "ram_gb": 12.0, "quality": 90, "quant": "Q4_K_M"},
     {"model": "llama3.1:8b", "tasks": ["chat", "summarization", "research"], "vram_gb": 5.5, "ram_gb": 8.0, "quality": 83, "quant": "Q4_K_M"},
     {"model": "qwen2.5:7b", "tasks": ["chat", "summarization"], "vram_gb": 5.0, "ram_gb": 8.0, "quality": 82, "quant": "Q4_K_M"},

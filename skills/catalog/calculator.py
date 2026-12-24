@@ -5,7 +5,6 @@ Evaluates mathematical expressions safely without using eval().
 """
 
 import math
-import operator
 import re
 
 SKILL_META = {

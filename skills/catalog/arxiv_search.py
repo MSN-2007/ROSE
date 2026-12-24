@@ -4,7 +4,6 @@ skills/catalog/arxiv_search.py — arXiv Paper Search Skill
 Search and summarize academic papers from arXiv.
 """
 
-import json
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET

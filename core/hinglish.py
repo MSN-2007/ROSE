@@ -138,6 +138,13 @@ _WORDS = """
 परसों|parso parson* parsoo|
 रोज़|roz roj rojana|every daily
 हर|har|every
+सोमवार|somvar somvaar somwar|monday
+मंगलवार|mangalvar mangalvaar mangalwar|tuesday
+बुधवार|budhvar budhvaar budhwar|wednesday
+गुरुवार|guruvar guruvaar guruwar|thursday
+शुक्रवार|shukravar shukravaar shukrawar|friday
+शनिवार|shanivar shanivaar shaniwar|saturday
+रविवार|ravivar ravivaar raviwar itvaar itwar|sunday
 सुबह|subah subha|morning
 शाम|shaam sham*|evening
 रात|raat rat*|evening

@@ -6,8 +6,6 @@ Enables ROSE to query personal notes, read docs, write summaries, and append to 
 
 from __future__ import annotations
 
-import json
-from typing import Any
 from connectors.obsidian_connector import get_obsidian_connector
 
 

@@ -510,3 +510,16 @@
 - Used Python stdlib `urllib.request` with zero new dependencies; secrets stay in env vars or git-ignored `config/api_keys.json`.
 **Open questions / blockers:** none
 **Next recommended task:** Try ROSE with a real local Ollama model on a real computer.
+
+---
+
+## Session 19 — 2026-12-24 — 404Vardan
+
+**Worked on:** A real language model, speed, feelings, Three.js, training, clean-up.
+**Status change:** Model test and fine-tuning: `[ ] -> [~]`. Three.js pages: `[ ] -> [x]`. Compute scheduler: `[~] -> [ ]`, the unused draft was removed.
+**Files touched:** see the matching entry in `LOGS.md`
+**Tests:** `python run_tests.py`, and `python -m evals.run` with Qwen3.5 4B for the tool part
+**Decisions/assumptions made:**
+- Qwen3.5 is the new default. Only the 4B was tried.
+**Open questions / blockers:** The rest needs a graphics card.
+**Next recommended task:** Follow `LOCAL_MODEL_HANDOFF.md`.

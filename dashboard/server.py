@@ -60,8 +60,8 @@ _CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'
 # Settings the dashboard may read and change, with their type. Secrets are handled apart.
 _SETTINGS: dict[str, tuple[type, Any]] = {
     "chat_days": (int, 90), "assistant_name": (str, "ROSE"), "user_name": (str, ""), "city": (str, ""), "mode": (str, ""),
-    "llm_provider": (str, "ollama"), "llm_url": (str, "http://localhost:11434"), "llm_model": (str, "llama3.2"),
-    "llm_context": (int, 8192), "embed_model": (str, ""), "image_url": (str, "http://127.0.0.1:7860"),
+    "llm_provider": (str, "ollama"), "llm_url": (str, "http://localhost:11434"), "llm_model": (str, "qwen3.5:4b"),
+    "llm_context": (int, 8192), "llm_thinking": (bool, False), "embed_model": (str, ""), "image_url": (str, "http://127.0.0.1:7860"),
     "tts_engine": (str, "kokoro"), "stt_model": (str, "base"), "stt_language": (str, ""), "wake_word_enabled": (bool, False),
     "morning_brief_enabled": (bool, True), "proactive_enabled": (bool, True), "learning_enabled": (bool, True),
 }

@@ -52,9 +52,9 @@ def memory_gb() -> float:
 
 def pick_model(ram_gb: float) -> str:
     """The largest general model that uses tools well and leaves room for everything else."""
-    if ram_gb >= 30:
-        return "qwen2.5:14b"
-    return "qwen2.5:7b" if ram_gb >= 14 else "qwen2.5:3b"
+    if ram_gb >= 15:
+        return "qwen3.5:9b"
+    return "qwen3.5:4b" if ram_gb >= 7 else "qwen3.5:2b"
 
 
 def packages() -> bool:
