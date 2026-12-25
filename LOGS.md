@@ -325,3 +325,16 @@ Copy and append this template under **Agent Activity Log** (newest entries at th
   - A move replaces what is here. The old state is in `backups/before-move-<time>`, and a failure undoes itself.
   - Opening ROSE a second time used to close the running requests of the first one in the activity log. The check for a running ROSE now comes first.
 - **Handoff / Next Step:** Publish 1.1.0 when the owner agrees.
+
+### [2026-12-25 12:40] — 404Vardan (local, graphics card) — First real use of the app, and the faults it showed
+- **Branch / Commit:** `main`
+- **Scope:** Ran the app on Windows with Qwen3.5 4B through the dashboard: chat, reminder, weather, news, memory across chats, a bug fix with approvals, study cards, file sorting, a bank export, scheduling, a letter. Voice was off. Fixed what failed:
+  - "All tests pass" after `python test_x.py`, which runs no tests. The command now says so.
+  - Study cards needed notes. Without any, they come from general knowledge and ROSE is told to say that.
+  - "Quiz me" started a lesson instead of asking the first card.
+  - "Every day at 8" became a single reminder. A letter was about to be typed into the open window.
+  - The model stayed on the graphics card for good, even after ROSE was closed. New setting "Free the graphics card" (`llm_keep_minutes`, off by default).
+- **Files Touched:** `core/prompting.py`, `core/llm_client.py`, `actions/coder.py`, `actions/study.py`, `core/tool_declarations.py`, `dashboard/server.py`, `dashboard/static/app.js`, two skills, `evals/run.py`, `tests/`
+- **Verification:** Test suite, 505 passed, 6 skipped after joining with the installer work. Repeating requests and letters with the 4B: 20 of 20, against 13 of 20.
+- **Decisions / Gotchas:** Hints for one kind of request go in `_HINTS_FOR` in `core/prompting.py`, and are only added when they apply. General rules in `prompt.txt` had no effect on the 4B.
+- **Handoff / Next Step:** Not tried: microphone, voice, the desktop window, phone, sending messages. In a chat with notices from ROSE itself, one came out in Hinglish although the chat was in English.

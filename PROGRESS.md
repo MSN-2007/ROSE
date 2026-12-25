@@ -612,3 +612,17 @@
 **Decisions/assumptions made:** A move replaces instead of merging, because two databases can't be merged without doubling things.
 **Open questions / blockers:** none
 **Next recommended task:** Publish 1.1.0.
+
+---
+
+## Session 26 — 2026-12-25 — 404Vardan (local, graphics card)
+
+**Worked on:** Using the real app on Windows with a real model, and fixing what failed.
+**Status change:** Model test for tools and conversation: run on a graphics card. Three.js stays partly tested.
+**Files touched:** see the matching entry in `LOGS.md`
+**Tests:** 505 passed, 6 skipped on Windows
+**Decisions/assumptions made:**
+- Study cards without notes use general knowledge, and say so.
+- The model stays loaded by default, because loading takes minutes without a graphics card.
+**Open questions / blockers:** none
+**Next recommended task:** Try the desktop window, and voice once it is no longer paused.
