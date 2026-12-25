@@ -70,6 +70,14 @@ def test_slow_command_is_stopped(ws):
     assert "was stopped after 5 seconds" in coder.run_command({"command": "sleep 60 & sleep 60", "timeout": 5})
 
 
+def test_silence_is_not_reported_as_passing_tests(ws):
+    (ws / "test_app.py").write_text("def test_add():\n    assert False\n")
+    assert "No tests ran" in coder.run_command({"command": "python test_app.py"})
+    (ws / "test_own.py").write_text("print('2 tests passed')\n")
+    assert "No tests ran" not in coder.run_command({"command": "python test_own.py"})
+    assert "No tests ran" not in coder.run_command({"command": "python app.py"})
+
+
 @pytest.mark.parametrize("path", ["../outside.txt", "/etc/passwd", ".env", "config/api_keys.json", ".git/config"])
 def test_paths_that_are_off_limits(ws, dispatcher, path):
     (ws.parent / "outside.txt").write_text("private")

@@ -217,6 +217,9 @@ def run_command(parameters: dict, player: Any = None) -> str:
     out = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", out or "").strip()
     if len(out) > OUTPUT_CHARS:
         out = f"{out[:1000]}\n…\n{out[-(OUTPUT_CHARS - 1000):]}"
+    # A pytest file run on its own only defines its tests. A model reads the silence as "all tests passed".
+    if not out and proc.returncode == 0 and re.search(r"\bpy(?:thon)?[\d.]*(?:\.exe)?\s+\S*(?:\btest_\w+|\w+_test)\.py\b", command):
+        out = "(no output) No tests ran: this file only defines them. Run them with: python -m pytest -q"
     return f"`{command}` {status}.\n{out or '(no output)'}"
 
 

@@ -8,5 +8,5 @@ description: Find and fix a bug or explain an error message. Use when code crash
 3. State the cause in plain words, with the line, and how you know. If two causes are possible, run the check that tells them apart.
 4. Use `search_code` to find other places with the same mistake.
 5. Fix the cause with `edit_code`, in the smallest change that works. Do not hide the error with a bare `except`.
-6. Run the same command again, then the project's tests. Report the real output.
+6. Run the same command again, then the project's tests, with `python -m pytest -q` for Python. A test file run on its own tests nothing. Report the real output.
 7. If it still fails, go back to step 3 with the new evidence. After three attempts, stop and say what you ruled out.
