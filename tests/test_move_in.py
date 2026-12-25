@@ -1,6 +1,7 @@
 """Bringing chats and settings over from another ROSE folder."""
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sqlite3
@@ -41,7 +42,7 @@ def two(tmp_path, monkeypatch):
 
 
 def titles(folder: Path) -> list[str]:
-    with sqlite3.connect(folder / "memory" / "rose.db") as db:
+    with contextlib.closing(sqlite3.connect(folder / "memory" / "rose.db")) as db:   # Windows can't move an open file
         return [r[0] for r in db.execute("SELECT title FROM conversations ORDER BY id")]
 
 
@@ -92,7 +93,7 @@ def test_only_a_rose_folder_is_accepted(two, tmp_path):
     for wrong in ("", "relative", str(tmp_path), str(here)):
         with pytest.raises(ValueError):
             move_in.ask(wrong)
-    with sqlite3.connect(old / "memory" / "rose.db") as db:
+    with contextlib.closing(sqlite3.connect(old / "memory" / "rose.db")) as db:
         db.execute("PRAGMA user_version=999")
     with pytest.raises(ValueError, match="newer"):
         move_in.ask(str(old))

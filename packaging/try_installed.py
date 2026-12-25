@@ -73,7 +73,9 @@ for name in ("main.py", "memory/db.py"):
     (old / name).parent.mkdir(parents=True, exist_ok=True)
     (old / name).write_bytes((APP / name).read_bytes())
 fill = ("import sys; from pathlib import Path; from memory.db import Database; db = Database(Path(sys.argv[1]))\n"
-        "with db.write() as c: c.execute(\"INSERT INTO conversations(started, updated, title) VALUES (1, 1, 'from the old folder')\")\ndb.close()")
+        "import time; now = time.time()\nwith db.write() as c:\n"
+        " c.execute(\"INSERT INTO conversations(id, started, updated, title) VALUES (1, ?, ?, 'from the old folder')\", (now, now))\n"
+        " c.execute(\"INSERT INTO messages(conversation_id, event) VALUES (1, ?)\", ('{\\\"type\\\": \\\"log\\\", \\\"speaker\\\": \\\"user\\\", \\\"text\\\": \\\"hello\\\"}',))\ndb.close()")
 subprocess.run([str(APP / "python" / "python.exe"), "-c", fill, str(old / "memory" / "rose.db")], cwd=APP, check=True)
 found = [f for f in get("app/move")["found"] if Path(f["folder"]).name == "ROSE-old"]
 assert found and found[0]["chats"] == 1, get("app/move")
