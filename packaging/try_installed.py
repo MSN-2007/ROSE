@@ -16,8 +16,14 @@ def token() -> str:
         return re.search(r'rose-token" content="([^"]+)', r.read().decode())[1]
 
 
-def post(path: str, timeout: int = 30) -> dict:
-    request = urllib.request.Request(f"http://localhost:8000/api/{path}", b"{}", {"Authorization": f"Bearer {token()}"})
+def get(path: str) -> dict:
+    request = urllib.request.Request(f"http://localhost:8000/api/{path}", headers={"Authorization": f"Bearer {token()}"})
+    with urllib.request.urlopen(request, timeout=30) as r:
+        return json.load(r)
+
+
+def post(path: str, timeout: int = 30, data: dict | None = None) -> dict:
+    request = urllib.request.Request(f"http://localhost:8000/api/{path}", json.dumps(data or {}).encode(), {"Authorization": f"Bearer {token()}"})
     with urllib.request.urlopen(request, timeout=timeout) as r:
         answer = json.load(r)
     print(path, answer)
@@ -61,5 +67,20 @@ speak = ("from core.tts import KokoroTTSEngine as K, for_voice; k = K(); "
 made = subprocess.run([str(APP / "python" / "python.exe"), "-c", speak], cwd=APP, capture_output=True, text=True)
 print("samples of speech:", made.stdout, made.stderr[-1500:])
 assert min(int(n) for n in made.stdout.split()) > 10_000
+# Bring the chats of another ROSE folder over
+old = Path.home() / "ROSE-old"
+for name in ("main.py", "memory/db.py"):
+    (old / name).parent.mkdir(parents=True, exist_ok=True)
+    (old / name).write_bytes((APP / name).read_bytes())
+fill = ("import sys; from pathlib import Path; from memory.db import Database; db = Database(Path(sys.argv[1]))\n"
+        "with db.write() as c: c.execute(\"INSERT INTO conversations(started, updated, title) VALUES (1, 1, 'from the old folder')\")\ndb.close()")
+subprocess.run([str(APP / "python" / "python.exe"), "-c", fill, str(old / "memory" / "rose.db")], cwd=APP, check=True)
+found = [f for f in get("app/move")["found"] if Path(f["folder"]).name == "ROSE-old"]
+assert found and found[0]["chats"] == 1, get("app/move")
+second = token()
+post("app/move", data={"folder": found[0]["folder"]})
+wait(lambda: token() != second, 60, "started again after the move")
+print("move:", get("app/move")["result"])
+assert get("app/move")["result"]["ok"] and "from the old folder" in json.dumps(get("conversations"))
 post("app/close")
 wait(closed, 40, "closed")

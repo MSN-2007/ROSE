@@ -83,6 +83,8 @@ Agents: only build items under "Core roadmap." Items under "Proposed additions" 
 - [x] First start in the dashboard: get Ollama, download a model with progress, or use Gemini (ref: core/local_models.py)
 - [x] Update, start again, close and desktop icon from Settings; ROSE runs only once (ref: core/app_control.py)
 - [x] Windows installer that needs neither Python nor Git, and updates itself. Not signed (ref: packaging/)
+- [x] Bring chats, memory, settings and learned skills over from another ROSE folder (ref: core/move_in.py)
+- [x] New versions are announced in the menu and once in the chat; the daily look can be turned off (ref: core/app_control.py)
 
 ## Phase 8 — Everyday helpers (approved by the user on 2026-12-24)
 - [x] Session handoff between desktop and phone: one conversation, and a device that joins mid-answer sees that ROSE is working (ref: dashboard/server.py)

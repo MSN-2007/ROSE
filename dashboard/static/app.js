@@ -479,19 +479,37 @@ function modelSetup(done) {
   void draw();
   return box;
 }
+// Chats and settings from another ROSE folder on this computer.
+function moveBlock() {
+  const box = h("div", { class: "form" });
+  const move = async (folder) => {
+    const r = await api("/api/app/move", { body: { folder } });
+    toast(r.ok === false ? r.error : "Bringing everything over. ROSE starts again and this page comes back.");
+  };
+  void (async () => {
+    const m = await api("/api/app/move");
+    if (m.ok === false) { box.replaceChildren(empty(m.error)); return; }
+    box.replaceChildren(m.result.message ? h("p", { class: m.result.ok ? "" : "bad" }, m.result.message) : "",
+      h("p", { class: "hint" }, "Brings chats, memory, settings, keys and learned skills here. They replace what is here now, which is kept in the backups folder. The other folder isn't changed."),
+      m.found.length ? h("ul", { class: "list" }, m.found.map((f) => h("li", {}, h("div", {}, h("b", {}, f.folder), h("p", {}, `${f.chats} chat${f.chats === 1 ? "" : "s"}${f.used ? `, last used ${when(f.used * 1000)}` : ""}`)), h("button", { onclick: () => move(f.folder) }, "Bring over")))) : empty("No other ROSE was found in the usual places."),
+      h("details", {}, h("summary", {}, "Choose another folder"), form("Bring over", (v) => move(v.folder), field("Folder", "folder", { required: true, placeholder: "C:\\Users\\you\\ROSE" }, "The one that holds main.py."))));
+  })();
+  return block("Move from another ROSE", box);
+}
 function appBlock() {
   const news = h("div", {});
   const check = async () => {
     news.replaceChildren(empty("Looking on GitHub…"));
     const r = await api("/api/app/check", { method: "POST" });
     news.replaceChildren(...(r.ok === false ? [h("p", { class: "bad" }, r.error)] : !r.count ? [empty("ROSE is up to date.")]
-      : [h("ul", { class: "list" }, r.news.map((n) => li(n))), h("div", { class: "row" }, h("button", { class: "primary", onclick: async (e) => {
+      : [r.version ? h("p", {}, `ROSE ${r.version} is available.`) : "", h("ul", { class: "list" }, r.news.map((n) => li(n))), h("div", { class: "row" }, h("button", { class: "primary", onclick: async (e) => {
         e.target.disabled = true;
         const u = await act(api("/api/app/update", { method: "POST" }), "Updated.", false);
         if (u.ok === false) news.replaceChildren(h("p", { class: "bad" }, u.error)); else await restart();
       } }, "Update and start again"))]));
   };
-  return block("ROSE itself", h("div", { class: "row" }, atHome && h("button", { onclick: check }, "Check for updates"), h("button", { onclick: restart }, "Start again"),
+  if (engine?.update?.count && atHome) void check();
+  return block("ROSE itself", h("div", { class: "row", id: "itself" }, atHome && h("button", { onclick: check }, "Check for updates"), h("button", { onclick: restart }, "Start again"),
     atHome && navigator.userAgent.includes("Windows") && h("button", { onclick: () => act(api("/api/app/shortcut", { method: "POST" }), "Done.", false) }, "Put ROSE on the desktop"),
     atHome && h("button", { onclick: async () => { const r = await api("/api/app/close", { method: "POST" }); toast(r.ok === false ? r.error : "ROSE is closed. You can close this window."); } }, "Close ROSE")), news);
 }
@@ -857,11 +875,11 @@ const views = {
         field("Speech recognition", "stt_model", { options: [["tiny", "Tiny, fastest"], ["base", "Base"], ["small", "Small"], ["medium", "Medium"], ["large-v3", "Large, most accurate"]], value: s.stt_model }),
         toggle("Wait for a wake phrase", `Only respond after “${s.wake_phrase}”.`, s.wake_word_enabled, null, "wake_word_enabled"),
         h("h2", {}, "Behaviour"), toggle("Learn from me", "Remember corrections and suggest new skills.", s.learning_enabled, null, "learning_enabled"),
-        toggle("Start with this computer", "ROSE opens when you sign in.", s.autostart, null, "autostart"), toggle("Morning briefing", "When ROSE starts.", s.morning_brief_enabled, null, "morning_brief_enabled"), toggle("Speak up now and then", "A short check-in after a long silence.", s.proactive_enabled, null, "proactive_enabled"),
+        toggle("Start with this computer", "ROSE opens when you sign in.", s.autostart, null, "autostart"), toggle("Morning briefing", "When ROSE starts.", s.morning_brief_enabled, null, "morning_brief_enabled"), toggle("Look for new versions", "Asks GitHub once a day. Nothing about you is sent.", s.update_check, null, "update_check"), toggle("Speak up now and then", "A short check-in after a long silence.", s.proactive_enabled, null, "proactive_enabled"),
         field("Quiet from", "quiet_from", { type: "time", value: s.quiet_from }, "In quiet hours ROSE holds headlines and check-ins, and doesn't read warnings aloud. Leave both empty to turn this off."), field("Quiet until", "quiet_to", { type: "time", value: s.quiet_to })),
       s.mode === "local" && s.llm_provider === "ollama" && block("Models on this computer", modelSetup(() => { void refreshEngine(); void show("settings", false); })),
       block("Appearance", h("div", { class: "form" }, h("div", {}, h("label", { htmlFor: "theme" }, "Theme"), h("select", { id: "theme", onchange: (e) => { localStorage.setItem("rose_theme", e.target.value); applyTheme(); } }, [["dark", "Dark"], ["light", "Light"], ["auto", "Match this device"]].map(([v, t]) => h("option", { value: v, selected: v === theme }, t)))))),
-      extrasBlock(parts.extras), wakeBlock(s), cloneBlock(s), phonesBlock(s, away), clusterBlock(group), appBlock());
+      extrasBlock(parts.extras), wakeBlock(s), cloneBlock(s), phonesBlock(s, away), clusterBlock(group), atHome && moveBlock(), appBlock());
   } },
 };
 
@@ -874,7 +892,7 @@ function engineLabel() {
 }
 function drawNav() {
   $("nav").replaceChildren(brand, ...Object.entries(views).map(([id, v]) => h("button", { onclick: () => show(id), ...(id === current ? { "aria-current": "page" } : {}) }, v.name, id === "approvals" && pending.length ? h("span", { class: "count" }, pending.length) : null)),
-    h("p", { class: "engine" }, ...engineLabel()));
+    h("p", { class: "engine" }, engine?.update?.count ? h("button", { class: "update", onclick: () => void show("settings").then(() => $("itself")?.scrollIntoView()) }, engine.update.version ? `Get ROSE ${engine.update.version}` : "Update available") : null, ...engineLabel()));
 }
 async function show(id, move = true) {
   if (!views[id]) id = "chat";

@@ -38,7 +38,10 @@ learns how you like things, and waits for your **yes** before anything risky.
 2. ROSE opens and helps you get a language model.
 3. Add voice and other large parts in **Settings** when you want them.
 
-Updates are in **Settings** too. If you remove ROSE, your conversations and settings stay in `%LOCALAPPDATA%\Programs\ROSE` until you delete that folder.
+ROSE asks GitHub once a day whether there is a new version and shows it in the menu. You install it with one click, and can turn the daily look off in **Settings**.
+
+**Already use ROSE from a folder?** Open **Settings**, then **Move from another ROSE**. It brings your chats, memory, settings and learned skills over, keeps a backup of what was there, and leaves the old folder as it is.
+ If you remove ROSE, your conversations and settings stay in `%LOCALAPPDATA%\Programs\ROSE` until you delete that folder.
 
 ### From the source
 

@@ -600,3 +600,15 @@
 **Decisions/assumptions made:** The installer is for one user, so it needs no administrator.
 **Open questions / blockers:** The installer is not signed.
 **Next recommended task:** Try the installer, a real model and a real microphone on a normal computer.
+
+---
+
+## Session 25 — 2026-12-25 — 404Vardan (cloud session)
+
+**Worked on:** Moving data between copies of ROSE, and announcing new versions.
+**Status change:** Phase 9: two more items `[x]`
+**Files touched:** see the matching entry in `LOGS.md`
+**Tests:** whole suite, a move in a browser, and the installer workflow
+**Decisions/assumptions made:** A move replaces instead of merging, because two databases can't be merged without doubling things.
+**Open questions / blockers:** none
+**Next recommended task:** Publish 1.1.0.

@@ -876,6 +876,21 @@ class RoseApp:
                 print(f"[Monitor] {e}")
             await asyncio.sleep(60)
 
+    async def _run_update_check(self) -> None:
+        """Once a day, see whether there is a newer ROSE. Only the question goes out, nothing about the user."""
+        from core.app_control import look_for_update
+        from memory.db import keep_note, read_note
+        await asyncio.sleep(90)
+        while True:
+            if load_api_keys().get("update_check", True) and time.time() - read_note("update_looked", 0) > 86400:
+                keep_note("update_looked", time.time())
+                try:
+                    if news := await asyncio.to_thread(look_for_update):
+                        self._notices.add(news)
+                except Exception as e:   # offline, or a copy that can't update itself
+                    print(f"[Update] {e}")
+            await asyncio.sleep(1800)
+
     async def _run_proactive_mode(self) -> None:
         """After a long silence, let the model decide whether to say something useful."""
         while True:
@@ -969,7 +984,7 @@ class RoseApp:
         get_scheduler().set_idle_check(self._free_for_heavy_work)
         get_scheduler().start()
         for job in (self._run_system_monitor, self._run_background_monitor, self._run_proactive_mode,
-                    self._run_session_saver):
+                    self._run_session_saver, self._run_update_check):
             self._spawn(job())
 
         mode = get_mode()
@@ -1044,7 +1059,6 @@ def main() -> None:
     from actions.trace_logger import get_trace_logger
     from core.logs import setup_logging
     setup_logging()
-    get_trace_logger().close_open_runs()
     from core import extras
     from core.app_control import RESTARTED, already_running
     from core.headless_ui import HeadlessUI, open_dashboard
@@ -1054,6 +1068,9 @@ def main() -> None:
         if not args.headless:
             open_dashboard(wait=5)
         return
+    from core import move_in
+    move_in.finish()   # before anything opens the database
+    get_trace_logger().close_open_runs()
     if args.headless or not extras.have("desktop"):
         ui: Any = HeadlessUI()
         if not args.headless and not restarted:   # without the desktop window, the dashboard opens in one of its own

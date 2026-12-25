@@ -144,7 +144,9 @@ def installed_copy(tmp_path, monkeypatch):
     files = {"main.py": "new", "same.py": "s", "core/fresh.py": "f", "tests/test_x.py": "t", "requirements.txt": "x"}
 
     def answer(url, timeout=60):
-        if "compare/aaa..." in url:
+        if url.endswith("/releases/latest"):
+            return b'{"tag_name": "v2.0.0"}'
+        if "compare/aaa...v2.0.0" in url:
             return json.dumps({"ahead_by": 2, "commits": [{"sha": "b", "commit": {"message": "one"}}, {"sha": "c", "commit": {"message": "two\n\nmore"}}]}).encode()
         assert url.endswith("/zip/c")
         out = io.BytesIO()
@@ -223,3 +225,20 @@ real.write("started")
     done = subprocess.run([sys.executable, "-c", code], cwd=app_control.ROOT, capture_output=True, text=True, timeout=60)
     assert done.stdout == "started", done.stderr
     assert "fine" in (tmp_path / "rose.log").read_text()
+
+
+def test_a_new_version_is_mentioned_once(installed_copy):
+    from memory.db import read_note
+    assert "ROSE 2.0.0 is available" in app_control.look_for_update()
+    assert read_note("update", {}) == {"count": 2, "version": "2.0.0"} and app_control.look_for_update() == ""
+    app_control.update()
+    assert not read_note("update", {})
+
+
+def test_the_dashboard_shows_an_update_unless_it_is_turned_off(local):
+    from memory.config_manager import update_config
+    from memory.db import keep_note
+    keep_note("update", {"count": 3, "version": "2.0.0"})
+    assert local.get("/api/overview").json()["update"]["version"] == "2.0.0"
+    update_config({"update_check": False})
+    assert local.get("/api/overview").json()["update"] == {}

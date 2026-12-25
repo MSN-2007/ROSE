@@ -46,6 +46,7 @@ nav button:hover{color:var(--ink)}
 nav button[aria-current]{background:var(--ground);color:var(--ink);font-weight:650}
 .count{background:var(--pollen);color:var(--pollen-ink);border-radius:99px;min-width:1.4rem;padding:0 .4rem;text-align:center;font-size:.82rem;font-weight:700}
 .engine{margin-top:auto;padding:.9rem .7rem 0;font-size:.86rem;color:var(--quiet);overflow-wrap:anywhere}
+.engine .update{display:block;margin:0 0 .7rem;font-size:.86rem;color:var(--petal);border:1px solid var(--petal)}
 .engine b{display:block;color:var(--ink);font-weight:600}
 
 main{min-width:0;height:100dvh;display:flex;flex-direction:column}

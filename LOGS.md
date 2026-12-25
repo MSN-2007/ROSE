@@ -13,7 +13,6 @@ Keep this table accurate so concurrent agents do not edit the same files simulta
 | Agent / Tool | Branch / Worktree | Claimed Files / Modules | Status | Started (UTC/Local) | Notes |
 |---|---|---|---|---|---|
 | 404Vardan (local, graphics card) | `main` | `evals/`, `training/`, `core/prompt.txt`, `core/prompting.py`, `core/llm_client.py`, `skills/library/build-3d-scene/`, `pick_model()` | In progress | 2026-12-24 | Model testing, tuning and training |
-| 404Vardan (cloud session) | `main` | `core/move_in.py`, `core/app_control.py`, `main.py` (start and background jobs), Settings page | In progress | 2026-12-25 | Move data between copies, announce versions |
 
 ---
 
@@ -315,3 +314,14 @@ Copy and append this template under **Agent Activity Log** (newest entries at th
 - **Verification:** On Windows the workflow installed ROSE, opened it as its icon does, added Natural voice, made speech, restarted, closed and removed it. Conversations and settings stayed.
 - **Decisions / Gotchas:** Opened from its icon, ROSE has no console and `sys.stdout` is None. The dashboard and pip both failed on that. Test such changes with `pythonw.exe`.
 - **Handoff / Next Step:** Signing the installer would remove the Windows warning.
+
+### [2026-12-25 UTC] — 404Vardan (cloud session) — Moving between copies, and news of versions
+- **Branch / Commit:** `main`
+- **Scope:** Settings can bring everything personal over from another ROSE folder. ROSE looks for a new version once a day and shows it in the menu.
+- **Files Touched:** `core/move_in.py` (new), `core/app_control.py`, `main.py`, `dashboard/`, `packaging/try_installed.py`, tests
+- **Verification:** Test suite, and a move in a browser between two real copies. The installer workflow does a move on Windows.
+- **Decisions / Gotchas:**
+  - Installed copies follow published releases. Copies from git follow `main`.
+  - A move replaces what is here. The old state is in `backups/before-move-<time>`, and a failure undoes itself.
+  - Opening ROSE a second time used to close the running requests of the first one in the activity log. The check for a running ROSE now comes first.
+- **Handoff / Next Step:** Publish 1.1.0 when the owner agrees.

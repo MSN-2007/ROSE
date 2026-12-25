@@ -36,7 +36,7 @@ from core import cluster, tailscale
 from dashboard.network import CERT_DIR, ensure_certificate, ensure_network_access, key_fingerprint, local_ip
 from memory.config_manager import load_api_keys, update_config
 from memory.conversations import Conversations
-from memory.db import get_db
+from memory.db import get_db, read_note
 
 logger = logging.getLogger(__name__)
 
@@ -64,7 +64,7 @@ _SETTINGS: dict[str, tuple[type, Any]] = {
     "llm_context": (int, 8192), "llm_thinking": (bool, False), "embed_model": (str, ""), "image_url": (str, "http://127.0.0.1:7860"),
     "tts_engine": (str, "kokoro"), "kokoro_voice": (str, "af_heart"), "stt_model": (str, "base"), "stt_language": (str, ""), "wake_word_enabled": (bool, False),
     "morning_brief_enabled": (bool, True), "proactive_enabled": (bool, True), "learning_enabled": (bool, True),
-    "quiet_from": (str, ""), "quiet_to": (str, ""),
+    "update_check": (bool, True), "quiet_from": (str, ""), "quiet_to": (str, ""),
 }
 _CHOICES = {"mode": {"local", "gemini"}, "llm_provider": {"ollama", "openai"}, "tts_engine": {"kokoro", "edgetts", "xtts", "off"},
             "kokoro_voice": {"af_heart", "bf_emma", "am_michael", "bm_george"},
@@ -431,7 +431,7 @@ class DashboardServer:
                         "cpu": psutil.cpu_percent(interval=0.1), "ram": psutil.virtual_memory().percent,
                         "disk": psutil.disk_usage(str(BASE_DIR)).percent}
             return {**await asyncio.to_thread(collect), "pending": len(get_security_broker().get_pending_approvals()), "meeting": get_recorder().state(),
-                    "assistant_name": load_api_keys().get("assistant_name") or "ROSE"}
+                    "assistant_name": load_api_keys().get("assistant_name") or "ROSE", "update": read_note("update", {}) if load_api_keys().get("update_check", True) else {}}
 
         # The language model on this computer
         @app.get("/api/models", dependencies=api)
@@ -479,12 +479,30 @@ class DashboardServer:
         async def app_close() -> dict:
             return leave(False)
 
+        @app.get("/api/app/move", dependencies=[*api, Depends(here)])
+        async def move_get() -> dict:
+            """Other ROSE folders on this computer, and how the last move went."""
+            from core import move_in
+            return {"ok": True, "found": await asyncio.to_thread(move_in.find_copies), "result": move_in.last_result()}
+
+        @app.post("/api/app/move", dependencies=[*api, Depends(here)])
+        async def move_post(data: dict = Depends(body)) -> dict:
+            """Bring the data of another ROSE folder over. It happens while ROSE starts again."""
+            from core import move_in
+            try:
+                await asyncio.to_thread(move_in.ask, str(data.get("folder") or ""))
+            except (OSError, ValueError) as e:
+                return {"ok": False, "error": str(e)}
+            return leave(True)
+
         @app.post("/api/app/{action}", dependencies=[*api, Depends(here)])
         async def app_action(action: str) -> dict:
             from core import app_control
             try:
                 if action == "check":
-                    return {"ok": True, **await asyncio.to_thread(app_control.check_update)}
+                    found = await asyncio.to_thread(app_control.check_update)
+                    app_control.remember(found)
+                    return {"ok": True, **found}
                 if action == "update":
                     return {"ok": True, "message": await asyncio.to_thread(app_control.update)}
                 if action == "shortcut":

@@ -50,7 +50,8 @@ def start_again() -> None:
 def _git(*args: str, timeout: int = 60) -> str:
     try:
         done = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                              timeout=timeout, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+                              timeout=timeout, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+                              creationflags=subprocess.CREATE_NO_WINDOW if WINDOWS else 0)
     except FileNotFoundError:
         raise RuntimeError("Git isn't installed, so ROSE can't update itself.") from None
     except subprocess.TimeoutExpired:
@@ -73,6 +74,20 @@ def check_update() -> dict[str, Any]:
     return {"news": news[:20], "count": len(news)}
 
 
+def look_for_update() -> str:
+    """The daily look. Keeps what it found for the dashboard, and returns a sentence for a version not mentioned yet."""
+    return remember(check_update())
+
+
+def remember(found: dict[str, Any]) -> str:
+    from memory.db import keep_note, read_note
+    version, before = found.get("version", ""), read_note("update", {})
+    keep_note("update", {"count": found["count"], "version": version})
+    if not found["count"] or not version or before.get("version") == version and before.get("count"):
+        return ""
+    return f"ROSE {version} is available. It can be installed in Settings, under ROSE itself."
+
+
 def update() -> str:
     """Take over what is new and the packages it needs. Never touches changes made on this computer."""
     found = check_update()
@@ -93,6 +108,8 @@ def update() -> str:
 def _after_update(changed: list[str], count: int) -> str:
     """Install the packages the new version needs."""
     from core import extras
+    from memory.db import keep_note
+    keep_note("update", {})
     if "requirements.txt" in changed:
         extras.pip_install(sys.executable, ROOT / "requirements.txt")
     for name in extras.EXTRAS:
@@ -116,10 +133,12 @@ def _download(url: str, timeout: int = 60) -> bytes:
 
 
 def _check_installed() -> dict[str, Any]:
+    """Installed copies move from one published version to the next, not to every change on main."""
     have = json.loads((ROOT / INSTALLED).read_text(encoding="utf-8"))["commit"]
-    new = json.loads(_download(f"https://api.github.com/repos/{GITHUB}/compare/{have}...main"))
+    version = json.loads(_download(f"https://api.github.com/repos/{GITHUB}/releases/latest"))["tag_name"]
+    new = json.loads(_download(f"https://api.github.com/repos/{GITHUB}/compare/{have}...{version}"))
     news = [c["commit"]["message"].splitlines()[0] for c in reversed(new["commits"])]
-    return {"news": news[:20], "count": new["ahead_by"], "commit": new["commits"][-1]["sha"] if new["commits"] else have}
+    return {"news": news[:20], "count": new["ahead_by"], "version": version.removeprefix("v"), "commit": new["commits"][-1]["sha"] if new["commits"] else have}
 
 
 def _update_files(commit: str) -> list[str]:
