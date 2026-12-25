@@ -345,3 +345,11 @@ Copy and append this template under **Agent Activity Log** (newest entries at th
 - **Files Touched:** `LOGS.md`
 - **Verification:** The installer workflow and the test suite passed on Windows for this commit.
 - **Handoff / Next Step:** Microphone, voice, phone and the desktop window on a normal computer.
+
+### [2026-12-25 13:55] — 404Vardan (local, graphics card) — Readme brought up to date
+- **Branch / Commit:** `main`
+- **Scope:** Measured model comparison, the setting that frees the graphics card, schedules, study cards without notes, all 18 skills, size of the model test.
+- **Files Touched:** `readme.md`
+- **Verification:** Numbers checked against the code and the earlier measurements. No code changed.
+- **Decisions / Gotchas:** The 2B that small computers get has not been measured, and the readme says so.
+- **Handoff / Next Step:** none

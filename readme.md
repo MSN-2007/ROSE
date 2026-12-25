@@ -41,7 +41,8 @@ learns how you like things, and waits for your **yes** before anything risky.
 ROSE asks GitHub once a day whether there is a new version and shows it in the menu. You install it with one click, and can turn the daily look off in **Settings**.
 
 **Already use ROSE from a folder?** Open **Settings**, then **Move from another ROSE**. It brings your chats, memory, settings and learned skills over, keeps a backup of what was there, and leaves the old folder as it is.
- If you remove ROSE, your conversations and settings stay in `%LOCALAPPDATA%\Programs\ROSE` until you delete that folder.
+
+If you remove ROSE, your conversations and settings stay in `%LOCALAPPDATA%\Programs\ROSE` until you delete that folder.
 
 ### From the source
 
@@ -68,6 +69,18 @@ Setup downloads a small core of about 65 MB, then offers the language model, whi
 You can skip this in setup. ROSE's chat page then helps you get a model and shows how far the download is.
 
 Run setup again any time: finished steps are skipped.
+
+**Which local model?** We compared three on a laptop with an 8 GB graphics card (RTX 4060), with 24 requests that need the right tool:
+
+| Model | Right tool | Speed |
+|---|---|---|
+| `qwen3.5:4b`, the default | 23 of 24 | 55 tokens a second |
+| `qwen3.5:9b` | 18 of 24 | 36 tokens a second |
+| `qwen2.5:7b` | 18 of 24 | 39 tokens a second |
+
+It is a small test, but here the bigger model wasn't better. Computers with less than 7 GB of memory get `qwen3.5:2b`, which we haven't measured.
+
+**Games or video on the same computer?** The model stays on the graphics card, even after you close ROSE, so that answers start quickly. Choose **Free the graphics card** in Settings to release it after some quiet minutes. The next answer then takes longer.
 
 **Add the rest when you want it**, in Settings under **Extra parts**:
 
@@ -205,7 +218,7 @@ Facts about you, past conversations, and answers from your own documents.
 <td width="50%" valign="top">
 
 **📚 Follows skills**<br>
-Fourteen step-by-step guides are included. Add your own, or let it draft one from finished work.
+Eighteen step-by-step guides are included. Add your own, or let it draft one from finished work.
 
 </td>
 </tr>
@@ -213,7 +226,7 @@ Fourteen step-by-step guides are included. Add your own, or let it draft one fro
 <td width="50%" valign="top">
 
 **⏰ Automates**<br>
-Scheduled requests, topic watching, reminders and a morning briefing. Long jobs can wait until you're away from the computer.
+Say "every day at 8 am tell me the tech news" and it sets up a schedule. Also topic watching, reminders and a morning briefing. Long jobs can wait until you're away from the computer.
 
 </td>
 <td width="50%" valign="top">
@@ -297,7 +310,7 @@ Say "record this meeting" and approve it. A red bar shows on every screen until 
 <td width="50%" valign="top">
 
 **🎓 Helps you study**<br>
-Makes question cards from your own notes and asks each one again just before you would forget it.
+Makes question cards from your own notes, or from general knowledge if you have none. Say "quiz me" and it asks each one again just before you would forget it.
 
 </td>
 <td width="50%" valign="top">
@@ -367,7 +380,7 @@ A skill is a plain `SKILL.md` file: a name, when to use it, and the steps. ROSE 
 
 | For code | For everything else |
 |---|---|
-| `build-app` `debug-code` `write-tests` `review-code` `explain-code` `refactor-code` | `deep-research` `write-document` `summarize-document` `meeting-notes` `study-coach` `plan-my-day` `organize-files` `automate-routine` |
+| `build-app` `build-3d-scene` `debug-code` `write-tests` `review-code` `explain-code` `refactor-code` | `deep-research` `write-document` `summarize-document` `meeting-notes` `study-coach` `plan-my-day` `organize-files` `automate-routine` `vault-and-memory` `system-tune` `hardware-tinker` |
 
 Add your own on the Skills page or in `skills/learned/<name>/SKILL.md`. Skills written for other assistants in the same format work too, if they don't rely on that assistant's own tools.
 
@@ -443,7 +456,7 @@ Before you edit, get the latest work so you don't overwrite anyone's:
 git pull --rebase origin main
 ```
 
-The tests use temporary files and mocked services. They do not cover microphones, speakers, a live model or real accounts. To measure a real model, run `python -m evals.run`. It asks about 35 requests with stand-in tools, so nothing on your computer changes.
+The tests use temporary files and mocked services. They do not cover microphones, speakers, a live model or real accounts. To measure a real model, run `python -m evals.run`. It asks about 60 requests with stand-in tools, so nothing on your computer changes.
 
 ```text
 main.py          starts everything (--headless, --skill)
