@@ -5,6 +5,7 @@ import base64
 import json
 import stat
 import sys
+import threading
 import types
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -332,3 +333,43 @@ def test_the_shipped_wake_files_load():
         speech = d["frames"].astype(np.float32) * d["scale"]
     assert speech.shape[1] == 96
     assert float(np.mean(model.score(wake_word.windows_of(speech, 5)) > model.threshold)) < 0.01
+
+
+@pytest.fixture
+def kokoro(monkeypatch):
+    """ROSE's voice without its model: phonemes in, one sample per letter out."""
+    from core import tts
+    engine = tts.KokoroTTSEngine.__new__(tts.KokoroTTSEngine)
+    engine.voice, engine.speed, engine._stop = "am_michael", 1.0, threading.Event()
+    asked: list[tuple[str, str, str]] = []
+
+    class Model:
+        class tokenizer:
+            @staticmethod
+            def phonemize(text, lang):
+                Model.lang = lang
+                return f"(en){text}(hi)" if lang == "hi" else text
+
+        def create(self, sounds, voice, **_):
+            asked.append((Model.lang, voice, sounds))
+            return np.ones(len(sounds), np.float32), 24_000
+    engine._kokoro = Model()
+    played: list[int] = []
+    monkeypatch.setattr(tts, "_play_np", lambda sound, rate: played.append(len(sound)))
+    return engine, asked, played
+
+
+def test_hinglish_is_read_by_the_hindi_voice_without_language_marks(kokoro):
+    engine, asked, played = kokoro
+    engine.speak("Light band kar di hai. Theek hai?", hindi=True)
+    engine.speak("Done.")
+    assert [a[:2] for a in asked] == [("hi", "hm_omega")] * 2 + [("en-us", "am_michael")]
+    assert not any("(" in a[2] for a in asked) and len(played) == 3
+
+
+def test_stopping_drops_the_remaining_sentences(kokoro, monkeypatch):
+    from core import tts
+    engine, _, played = kokoro
+    monkeypatch.setattr(tts, "_play_np", lambda sound, rate: (played.append(1), engine.stop()))
+    engine.speak("One. Two. Three.")
+    assert played == [1]

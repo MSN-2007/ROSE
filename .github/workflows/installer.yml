@@ -1,0 +1,61 @@
+name: Windows installer
+on:
+  push:
+    branches: [main]
+    paths: [packaging/**, requirements.txt, requirements/**, main.py, core/app_control.py, core/extras.py, .github/workflows/installer.yml]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Publish as this version, such as 1.0.0. Leave empty to only build and test"
+        default: ""
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults: { run: { shell: bash } }
+    env: { PYTHONUTF8: "1", VERSION: "${{ inputs.version || '0.0.0' }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the version
+        run: '[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]'
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Gather the files
+        run: pip install -q uv && python packaging/build.py
+      - name: Build the installer
+        run: |
+          ISCC="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
+          [ -f "$ISCC" ] || choco install innosetup -y --no-progress > /dev/null
+          MSYS_NO_PATHCONV=1 "$ISCC" /Q "/DVersion=$VERSION" packaging/rose.iss
+          ls -l build/ROSE-Setup.exe
+      - name: Install it without a word
+        shell: pwsh
+        run: |
+          $p = Start-Process build\ROSE-Setup.exe '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=install.txt' -Wait -PassThru
+          if ($p.ExitCode) { Get-Content install.txt -Tail 40; exit 1 }
+          if (-not (Test-Path "$([Environment]::GetFolderPath('Desktop'))\ROSE.lnk")) { throw 'no icon on the desktop' }
+      - name: Use it
+        run: python packaging/try_installed.py "$LOCALAPPDATA/Programs/ROSE"
+      - name: Remove it, and check that personal data stays
+        shell: pwsh
+        run: |
+          $app = "$env:LOCALAPPDATA\Programs\ROSE"
+          Start-Process "$app\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait
+          Start-Sleep 3
+          Get-ChildItem -Recurse -File $app | ForEach-Object { $_.FullName }
+          if (Test-Path "$app\python") { throw 'Python was left behind' }
+          if (-not (Get-ChildItem -Recurse $app -Filter *.db)) { throw 'the conversations are gone' }
+      - uses: actions/upload-artifact@v4
+        with: { name: ROSE-Setup, path: build/ROSE-Setup.exe, retention-days: 14, compression-level: 0 }
+  publish:
+    if: inputs.version != ''
+    needs: build
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: ROSE-Setup }
+      - run: gh release create "v$VERSION" ROSE-Setup.exe --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "ROSE $VERSION" --generate-notes
+        env: { GH_TOKEN: "${{ github.token }}", VERSION: "${{ inputs.version }}" }

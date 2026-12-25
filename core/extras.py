@@ -31,6 +31,8 @@ class Extra:
 EXTRAS = {
     "voice": Extra("Voice", "Talk to ROSE, dictate, record meetings and use a wake phrase. Speech is recognised on this computer.",
                    230, ("faster_whisper", "ctranslate2", "onnxruntime", "av")),
+    "speech": Extra("Natural voice", "ROSE answers in a natural voice in English, Hindi and Hinglish, made on this computer. Without it, Windows' own voice is used.",
+                    125, ("kokoro_onnx", "phonemizer", "espeakng_loader")),
     "browser": Extra("Browser control", "ROSE fills in pages, clicks and tests the 3D pages it makes. It uses the Edge or Chrome you already have.",
                      43, ("playwright",)),
     "camera": Extra("Camera", "ROSE can look at something you hold up.", 48, ("cv2",)),
@@ -93,6 +95,8 @@ def install(name: str, python: Path | str = sys.executable) -> None:
         if name == "voice":
             _run(python, "-c", "from faster_whisper import WhisperModel; WhisperModel('base', device='cpu', compute_type='int8')")
             _run(python, "-c", "from core.wake_word import download_models; download_models()")
+        if name == "speech":
+            _run(python, "-c", "from core.tts import KokoroTTSEngine as K; K.download()")
         if name == "browser" and not installed_browser():
             _run(python, "-m", "playwright", "install", "chromium")
         importlib.invalidate_caches()

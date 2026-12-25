@@ -2,7 +2,7 @@
 Text-to-Speech engines for MARK XL.
 
 EdgeTTS     – free Microsoft TTS (internet required, no API key)
-Kokoro      – fully offline neural TTS (~330 MB model)
+Kokoro      – ROSE's natural voice, on this computer (an extra part)
 ElevenLabs  – cloud API (API key required, best quality)
 XTTS v2     – offline, speaks in a cloned voice (optional install)
 """
@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import os
 import queue as _queue
+import re
 import threading
 from pathlib import Path
 from typing import Callable, Optional
@@ -19,7 +20,6 @@ import numpy as np
 
 from core.hinglish import for_voice
 
-HINDI_VOICE = "hf_alpha"                    # Kokoro
 HINDI_EDGE_VOICE = "hi-IN-SwaraNeural"
 
 
@@ -47,58 +47,9 @@ os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 # Audio playback helpers
 # ---------------------------------------------------------------------------
 
-def _to_numpy(samples) -> np.ndarray:
-    """Convert samples to float32 numpy array.
-
-    Handles both numpy arrays and PyTorch tensors (Kokoro >= 0.9).
-
-    PyTorch built against numpy 1.x raises RuntimeError('Numpy is not available')
-    when numpy 2.x is installed.  The .tolist() fallback always works regardless
-    of PyTorch / numpy version pairing.
-    """
-    if hasattr(samples, "detach"):                  # PyTorch tensor
-        t = samples.detach().cpu().float()
-        try:
-            return t.numpy()                        # fast path (compatible versions)
-        except RuntimeError:
-            # PyTorch/numpy version mismatch — convert via Python list (always safe)
-            return np.asarray(t.tolist(), dtype=np.float32)
-    return np.asarray(samples, dtype=np.float32)
-
-
-def _compress_silence(
-    arr: np.ndarray,
-    sample_rate: int    = 24_000,
-    max_silence_ms: int = 500,    # cap punctuation pauses — keeps natural rhythm
-    threshold: float    = 0.003,  # RMS below this = silence; lower = less clipping
-) -> np.ndarray:
-    """
-    Shorten Kokoro's very long punctuation pauses (1-2 s → ≤500 ms).
-    Conservative settings preserve natural prosody; only trims extreme pauses.
-    """
-    max_samp  = int(max_silence_ms * sample_rate / 1000)
-    frame_len = 240                   # ~10 ms at 24 kHz
-    out: list[np.ndarray] = []
-    silent_acc = 0
-
-    for i in range(0, len(arr), frame_len):
-        chunk = arr[i : i + frame_len]
-        if np.sqrt(np.mean(chunk ** 2) + 1e-12) < threshold:
-            silent_acc += len(chunk)
-            if silent_acc <= max_samp:
-                out.append(chunk)
-        else:
-            silent_acc = 0
-            out.append(chunk)
-
-    return np.concatenate(out) if out else arr
-
-
 def _play_np(samples, sample_rate: int) -> None:
-    """Play float32 mono (or stereo) audio via sounddevice.
-    Accepts numpy arrays or PyTorch tensors.
-    """
-    sd.play(_to_numpy(samples), sample_rate)
+    """Play float32 mono (or stereo) audio via sounddevice."""
+    sd.play(np.asarray(samples, dtype=np.float32), sample_rate)
     sd.wait()
 
 
@@ -157,240 +108,76 @@ class EdgeTTSEngine:
         return bytes(buf)
 
 
-# ---------------------------------------------------------------------------
-# Kokoro import helper — auto-upgrades on version-mismatch errors
-# ---------------------------------------------------------------------------
-
-# Errors that indicate the installed kokoro uses old transformers classes
-# (AlbertModel, AutoModel) that are no longer exported at the top level.
-_KOKORO_COMPAT_ERRORS = ("AlbertModel", "AutoModel", "cannot import name")
-
-
-def _import_kokoro_pipeline():
-    """Import KPipeline, auto-upgrading kokoro if a version mismatch is found.
-
-    Old kokoro (<0.9) imports AlbertModel / AutoModel from transformers.
-    Newer transformers versions no longer export these at the top level,
-    causing an ImportError.  kokoro>=0.9 removed these dependencies.
-
-    When the error is detected we:
-      1. Upgrade kokoro to >=0.9 via pip (silent, background)
-      2. Flush stale kokoro entries from sys.modules
-      3. Re-import — this time it should succeed
-    """
-    import sys
-
-    def _try_import():
-        from kokoro import KPipeline  # noqa: PLC0415
-        return KPipeline
-
-    try:
-        return _try_import()
-    except Exception as first_err:
-        err_msg = str(first_err)
-        if not any(marker in err_msg for marker in _KOKORO_COMPAT_ERRORS):
-            # Unrelated error (kokoro not installed, etc.)
-            raise RuntimeError(
-                f"Kokoro import failed: {first_err}\n"
-                "Run: pip install kokoro>=0.9 soundfile"
-            ) from first_err
-
-        # ── Version mismatch: upgrade kokoro silently and retry ──────────
-        print("[TTS] Kokoro/transformers version mismatch detected — upgrading kokoro…")
-        import subprocess
-        result = subprocess.run(
-            [sys.executable, "-m", "pip", "install", "kokoro>=0.9",
-             "--upgrade", "--quiet", "--disable-pip-version-check"],
-            capture_output=True,
-        )
-        if result.returncode != 0:
-            stderr = result.stderr.decode(errors="replace").strip()
-            raise RuntimeError(
-                f"Kokoro auto-upgrade failed: {stderr[:200]}\n"
-                "Run manually: pip install kokoro>=0.9 soundfile"
-            ) from first_err
-
-        # Flush any stale kokoro submodules from the import cache
-        stale = [k for k in sys.modules if k == "kokoro" or k.startswith("kokoro.")]
-        for key in stale:
-            del sys.modules[key]
-
-        print("[TTS] Kokoro upgraded — retrying import…")
-        try:
-            return _try_import()
-        except Exception as retry_err:
-            raise RuntimeError(
-                f"Kokoro still broken after upgrade: {retry_err}\n"
-                "Run manually: pip install --upgrade kokoro transformers"
-            ) from retry_err
-
-
-# Kokoro voice prefix → KPipeline lang_code mapping
-_KOKORO_LANG_CODES = {
-    "a": "a",   # American English  (af_*, am_*)
-    "b": "b",   # British English   (bf_*, bm_*)
-    "j": "j",   # Japanese          (jf_*, jm_*)
-    "z": "z",   # Mandarin Chinese  (zf_*, zm_*)
-    "s": "s",   # Spanish           (sf_*, sm_*)
-    "f": "f",   # French            (ff_*, fm_*)
-    "h": "h",   # Hindi             (hf_*, hm_*)
-    "i": "i",   # Italian           (if_*, im_*)
-    "p": "p",   # Brazilian Portuguese
-    "r": "r",   # Russian           (rf_*, rm_*)
-    "e": "e",   # German            (ef_*, em_*)
-}
-
-
 class KokoroTTSEngine:
-    """Fully offline Kokoro neural TTS.
+    """ROSE's natural voice, on this computer: English, Hindi and Hinglish.
 
-    Model (~330 MB) is downloaded from HuggingFace on first use,
-    then cached locally — subsequent starts load from disk.
-
-    Warmup strategy: _init() runs synchronously in the background
-    _do_tts() thread (not the UI thread).  After the pipeline loads,
-    a dummy inference compiles the PyTorch JIT graph immediately so
-    the first real speak() call has zero compilation overhead.
+    Kokoro 82M through ONNX, without PyTorch. It is the "speech" part in core/extras.py. On a plain
+    processor it speaks about four times faster than it is heard.
     """
 
-    def __init__(self, voice: str = "af_heart", speed: float = 1.0):
-        self.voice     = voice
-        self.speed     = speed
-        self._pipeline = None
-        self._hindi    = None
-        self._lock     = threading.Lock()
-        self._init()   # blocking, but called from background thread
+    REPO, REVISION = "onnx-community/Kokoro-82M-v1.0-ONNX", "1939ad2a8e416c0acfeecc08a694d14ef25f2231"   # Apache-2.0
+    MODEL = "onnx/model_quantized.onnx"
+    VOICES = {"af_heart": "hf_alpha", "bf_emma": "hf_alpha", "am_michael": "hm_omega", "bm_george": "hm_omega"}   # each with its Hindi partner
 
-    @property
-    def _lang_code(self) -> str:
-        prefix = self.voice[0].lower() if self.voice else "a"
-        return _KOKORO_LANG_CODES.get(prefix, "a")
+    def __init__(self, voice: str = "af_heart", speed: float = 1.0) -> None:
+        self.voice = voice if voice in self.VOICES else "af_heart"
+        self.speed = min(2.0, max(0.5, speed))
+        self._stop = threading.Event()
+        names = (self.voice, self.VOICES[self.voice])
+        from kokoro_onnx import Kokoro
+        model = self._file(self.MODEL)
+        voices = Path(model).with_name(f"rose-{'-'.join(names)}.npz")
+        if not voices.exists():
+            np.savez(voices, **{n: np.fromfile(self._file(f"voices/{n}.bin"), np.float32).reshape(-1, 1, 256) for n in names})
+        self._kokoro = Kokoro(model, str(voices))
 
-    def _init(self) -> None:
-        if self._pipeline is not None:
-            return
-
-        lang = self._lang_code
-
-        # Prefer GPU — Kokoro on CUDA is ~10x faster than CPU.
+    @classmethod
+    def _file(cls, name: str) -> str:
+        from huggingface_hub import hf_hub_download
         try:
-            import torch
-            device = "cuda" if torch.cuda.is_available() else "cpu"
-            if device == "cpu":
-                import os as _os
-                n_threads = max(1, min(4, (_os.cpu_count() or 4) // 2))
-                try:
-                    torch.set_num_threads(n_threads)
-                    torch.set_num_interop_threads(2)
-                except RuntimeError:
-                    pass
-                print(
-                    f"[TTS] Kokoro on CPU — for faster speech install CUDA PyTorch:\n"
-                    "      pip install torch --index-url https://download.pytorch.org/whl/cu118"
-                )
-        except Exception:
-            device = "cpu"
+            return hf_hub_download(cls.REPO, name, revision=cls.REVISION, local_files_only=True)
+        except OSError:   # not here yet
+            return hf_hub_download(cls.REPO, name, revision=cls.REVISION)
 
-        print(f"[TTS] Kokoro — loading (lang='{lang}', device='{device}')…")
+    @classmethod
+    def download(cls) -> None:
+        for name in (cls.MODEL, *(f"voices/{n}.bin" for n in {*cls.VOICES, *cls.VOICES.values()})):
+            cls._file(name)
 
-        KPipeline = _import_kokoro_pipeline()
-
-        def _create_pipeline():
-            try:
-                return KPipeline(lang_code=lang, device=device)
-            except TypeError:
-                return KPipeline(lang_code=lang)   # older build — no device param
-
-        try:
-            self._pipeline = _create_pipeline()
-        except Exception as _first_err:
-            # Offline flag set but model not cached yet → clear flags and download once.
-            # Keywords cover multiple huggingface_hub error message variants across versions.
-            _e = str(_first_err).lower()
-            _offline_keywords = (
-                "offline", "not found", "cache", "localentry",
-                "does not exist", "outgoing", "local_files_only",
-            )
-            if any(k in _e for k in _offline_keywords):
-                print("[TTS] Kokoro model not in local cache — downloading (one-time, internet required)…")
-                os.environ.pop("HF_HUB_OFFLINE",      None)
-                os.environ.pop("TRANSFORMERS_OFFLINE", None)
-                os.environ.pop("HF_DATASETS_OFFLINE",  None)
-                try:
-                    self._pipeline = _create_pipeline()
-                except Exception as _dl_err:
-                    raise RuntimeError(
-                        f"Kokoro model download failed.\n"
-                        f"Internet access is required the first time to download the voice model (~330 MB).\n"
-                        f"After the first download it runs fully offline.\n"
-                        f"Tip: Switch to EdgeTTS (free, no download) in the Configure panel if offline.\n"
-                        f"Details: {_dl_err}"
-                    ) from _dl_err
-            else:
-                raise
-
-        print("[TTS] Kokoro compiling (first-time only)…")
-        # Warmup: compiles PyTorch JIT graph so first real speak() call is instant.
-        try:
-            for _ in self._pipeline("hello", voice=self.voice, speed=self.speed):
-                pass
-            print("[TTS] Kokoro ready.")
-        except Exception as e:
-            print(f"[TTS] Kokoro warmup warning: {e}")
-
-    def _hindi_pipeline(self):
-        """Kokoro's Hindi reader. It shares the loaded model, so only the small voice file is extra."""
-        if self._hindi is None:
-            self._hindi = _import_kokoro_pipeline()(lang_code="h", model=self._pipeline.model)
-        return self._hindi
+    def synthesise(self, text: str, hindi: bool = False) -> np.ndarray:
+        """One sentence as 24 kHz sound."""
+        lang = "hi" if hindi else "en-gb" if self.voice.startswith("b") else "en-us"
+        sounds = self._kokoro.tokenizer.phonemize(for_voice(text) if hindi else text, lang)
+        sounds = re.sub(r"\([a-z-]+\)", "", sounds).strip()   # "(en)" marks a change of language, and would be read out
+        if not sounds:
+            return np.zeros(0, np.float32)
+        return self._kokoro.create(sounds, voice=self.VOICES[self.voice] if hindi else self.voice, speed=self.speed, is_phonemes=True)[0]
 
     def speak(self, text: str, hindi: bool = False) -> None:
-        with self._lock:
-            if self._pipeline is None:
-                self._init()
-            pipeline, voice = self._pipeline, self.voice
-            if hindi:
-                try:
-                    pipeline, voice, text = self._hindi_pipeline(), HINDI_VOICE, for_voice(text)
-                except Exception as e:
-                    print(f"[TTS] The Hindi voice isn't ready, using the usual one: {e}")
+        self._stop.clear()
+        sentences = [s for s in re.split(r"(?<=[.!?\u0964])\s+", text) if re.search(r"\w", s)]
+        ready: _queue.Queue[np.ndarray | Exception | None] = _queue.Queue()
 
-        # ── Concurrent synthesise + playback ────────────────────────────────
-        # Kokoro generates audio chunks lazily.  Without threading, we:
-        #   synthesise chunk N → play N → synthesise N+1 → play N+1 …
-        # With a producer/consumer pair, chunk N+1 synthesises WHILE chunk N
-        # plays, cutting perceived latency by the playback duration of all but
-        # the last chunk (typically 1-3 s on multi-sentence responses).
-        audio_q: "_queue.Queue[np.ndarray | None]" = _queue.Queue(maxsize=4)
-        synth_error: list[Exception] = []
-
-        def _synth():
+        def prepare() -> None:   # the next sentence is made while this one is heard
             try:
-                for _, _, audio in pipeline(text, voice=voice, speed=self.speed):
-                    if audio is not None:
-                        arr = _to_numpy(audio)
-                        arr = _compress_silence(arr)
-                        if arr.size > 0:
-                            audio_q.put(arr)          # blocks if player is slow (backpressure)
-            except Exception as exc:
-                synth_error.append(exc)
+                for sentence in sentences:
+                    if self._stop.is_set():
+                        break
+                    ready.put(self.synthesise(sentence, hindi))
+            except Exception as e:
+                ready.put(e)
             finally:
-                audio_q.put(None)                     # sentinel → player exits
+                ready.put(None)
 
-        synth_thread = threading.Thread(target=_synth, daemon=True)
-        synth_thread.start()
+        threading.Thread(target=prepare, daemon=True).start()
+        while (sound := ready.get()) is not None and not self._stop.is_set():
+            if isinstance(sound, Exception):
+                raise sound
+            if sound.size:
+                _play_np(sound, 24_000)
 
-        # Player runs in this thread so sd.wait() doesn't block the synth thread.
-        while True:
-            arr = audio_q.get()
-            if arr is None:
-                break
-            _play_np(arr, 24000)
-
-        synth_thread.join()
-
-        if synth_error:
-            raise synth_error[0]
+    def stop(self) -> None:
+        self._stop.set()
 
 
 class ElevenLabsTTSEngine:
@@ -504,6 +291,8 @@ class TTSPlayer:
                 on_done()
 
     def stop(self) -> None:
+        if hasattr(self._engine, "stop"):
+            self._engine.stop()   # no further sentences
         sd.stop()
         with self._lock:
             self._playing = False
@@ -516,7 +305,7 @@ class TTSPlayer:
 def create_tts_player(config: dict) -> TTSPlayer:
     engine_name = config.get("tts_engine", "edgetts").lower()
     if engine_name == "kokoro":
-        voice  = config.get("tts_voice", "af_heart")
+        voice  = config.get("kokoro_voice", "af_heart")
         speed  = float(config.get("tts_speed", 1.0))
         engine = KokoroTTSEngine(voice=voice, speed=speed)
     elif engine_name == "elevenlabs":

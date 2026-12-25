@@ -53,3 +53,5 @@ training/data/
 training/out/
 evals/pages/
 memory/meetings/
+build/
+installed.json

@@ -109,15 +109,15 @@ class Speaker:
         cfg = {"tts_engine": "kokoro", **self._config}
         # Edge TTS sends text to Microsoft, so it is only used when chosen.
         if str(cfg["tts_engine"]).lower() == "kokoro":
-            try:
-                import kokoro  # noqa: F401
-            except Exception:
+            if not extras.have("speech"):
                 import sys
                 if sys.platform != "win32":
-                    raise RuntimeError("Kokoro is not installed. Run: pip install kokoro, or pick Edge in Settings") from None
+                    raise RuntimeError(extras.missing("speech"))
                 class _Offline(EdgeTTSEngine):   # Windows has a built-in offline voice
                     def speak(self, text: str, hindi: bool = False) -> None:
+                        import pythoncom
                         import win32com.client
+                        pythoncom.CoInitialize()   # this is not the main thread
                         win32com.client.Dispatch("SAPI.SpVoice").Speak(text)
                 return TTSPlayer(_Offline())
         return create_tts_player(cfg)

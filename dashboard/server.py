@@ -62,11 +62,12 @@ _SETTINGS: dict[str, tuple[type, Any]] = {
     "chat_days": (int, 90), "assistant_name": (str, "ROSE"), "user_name": (str, ""), "city": (str, ""), "mode": (str, ""),
     "llm_provider": (str, "ollama"), "llm_url": (str, "http://localhost:11434"), "llm_model": (str, "qwen3.5:4b"),
     "llm_context": (int, 8192), "llm_thinking": (bool, False), "embed_model": (str, ""), "image_url": (str, "http://127.0.0.1:7860"),
-    "tts_engine": (str, "kokoro"), "stt_model": (str, "base"), "stt_language": (str, ""), "wake_word_enabled": (bool, False),
+    "tts_engine": (str, "kokoro"), "kokoro_voice": (str, "af_heart"), "stt_model": (str, "base"), "stt_language": (str, ""), "wake_word_enabled": (bool, False),
     "morning_brief_enabled": (bool, True), "proactive_enabled": (bool, True), "learning_enabled": (bool, True),
     "quiet_from": (str, ""), "quiet_to": (str, ""),
 }
 _CHOICES = {"mode": {"local", "gemini"}, "llm_provider": {"ollama", "openai"}, "tts_engine": {"kokoro", "edgetts", "xtts", "off"},
+            "kokoro_voice": {"af_heart", "bf_emma", "am_michael", "bm_george"},
             "stt_language": {"", "en", "hi", "en+hi"}, "stt_model": {"tiny", "base", "small", "medium", "large-v3"}}
 
 
@@ -946,7 +947,7 @@ class DashboardServer:
                     if not done["ok"]:
                         raise HTTPException(500, done["error"])
             update_config(patch)
-            restart = {"mode", "tts_engine", "stt_model", "stt_language", "wake_word_enabled", "gemini_api_key", "assistant_name"} & patch.keys()
+            restart = {"mode", "tts_engine", "kokoro_voice", "stt_model", "stt_language", "wake_word_enabled", "gemini_api_key", "assistant_name"} & patch.keys()
             return {"ok": True, "restart": bool(restart)}
 
         # Live connections. Browsers can't set headers here, so the token is the first message.

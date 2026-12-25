@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import http.server
+import io
 import json
 import subprocess
 import sys
 import threading
 import time
+import zipfile
 
 import pytest
 
@@ -128,6 +130,58 @@ def test_an_update_never_overwrites_local_work(copies):
     with pytest.raises(RuntimeError, match="changed on this computer"):
         app_control.update()
     assert (copy / "a.txt").read_text() == "mine"
+
+
+@pytest.fixture
+def installed_copy(tmp_path, monkeypatch):
+    """A copy made by the installer, and what GitHub answers it."""
+    copy = tmp_path / "app"
+    copy.mkdir()
+    for name, text in {"main.py": "old", "gone.py": "x", "same.py": "s"}.items():
+        (copy / name).write_text(text)
+    (copy / "mine.db").write_text("my conversations")
+    (copy / app_control.INSTALLED).write_text(json.dumps({"commit": "aaa", "files": {n: app_control.fingerprint(copy / n) for n in ("main.py", "gone.py", "same.py")}}))
+    files = {"main.py": "new", "same.py": "s", "core/fresh.py": "f", "tests/test_x.py": "t", "requirements.txt": "x"}
+
+    def answer(url, timeout=60):
+        if "compare/aaa..." in url:
+            return json.dumps({"ahead_by": 2, "commits": [{"sha": "b", "commit": {"message": "one"}}, {"sha": "c", "commit": {"message": "two\n\nmore"}}]}).encode()
+        assert url.endswith("/zip/c")
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w") as z:
+            for n, text in files.items():
+                z.writestr(f"ROSE-c/{n}", text)
+        return out.getvalue()
+    monkeypatch.setattr(app_control, "ROOT", copy)
+    monkeypatch.setattr(app_control, "_download", answer)
+    ran = []
+    monkeypatch.setattr(extras, "pip_install", lambda python, file: ran.append(file.name))
+    return copy, files, ran
+
+
+def test_an_installed_copy_updates_without_git(installed_copy):
+    copy, _, ran = installed_copy
+    assert app_control.check_update()["news"] == ["two", "one"]
+    assert "2 changes" in app_control.update()
+    assert (copy / "main.py").read_text() == "new" and (copy / "core" / "fresh.py").exists() and not (copy / "gone.py").exists()
+    assert (copy / "mine.db").read_text() == "my conversations" and not (copy / "tests").exists() and ran == ["requirements.txt"]
+    assert json.loads((copy / app_control.INSTALLED).read_text())["commit"] == "c"
+
+
+@pytest.mark.parametrize("spoil,says", [("edited", "changed on this computer"), ("outside", "outside ROSE"), ("cut", "isn't complete"), ("taken", "already exists")])
+def test_an_installed_copy_is_left_alone_when_something_is_wrong(installed_copy, spoil, says):
+    copy, files, _ = installed_copy
+    if spoil == "edited":
+        (copy / "same.py").write_text("mine")
+    if spoil == "outside":
+        files["../../evil.py"] = "x"
+    if spoil == "cut":
+        del files["main.py"]
+    if spoil == "taken":
+        (copy / "requirements.txt").write_text("mine")
+    with pytest.raises(RuntimeError, match=says):
+        app_control.update()
+    assert (copy / "main.py").read_text() == "old" and (copy / "gone.py").exists()
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows shortcuts")
