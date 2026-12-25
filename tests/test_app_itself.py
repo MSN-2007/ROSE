@@ -132,9 +132,13 @@ def test_an_update_never_overwrites_local_work(copies):
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows shortcuts")
 def test_the_shortcut_opens_rose(tmp_path):
-    from win32com.client import Dispatch
-    link = Dispatch("WScript.Shell").CreateShortCut(str(app_control.make_shortcut(tmp_path)))
-    assert "main.py" in link.Arguments and "python" in link.TargetPath.lower() and "rose.ico" in link.IconLocation
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(1) as worker:   # the dashboard also makes it on a worker thread
+        paths = [worker.submit(app_control.make_shortcut, tmp_path).result() for _ in range(3)]
+    # Windows itself reads it back, in a process of its own
+    read = f"$l = (New-Object -ComObject WScript.Shell).CreateShortcut('{paths[0]}'); $l.TargetPath; $l.Arguments; $l.IconLocation"
+    said = subprocess.run(["powershell", "-NoProfile", "-Command", read], capture_output=True, text=True, timeout=60).stdout.lower()
+    assert "python" in said and "main.py" in said and "rose.ico" in said
 
 
 def test_hinglish_uses_the_model_trained_for_it(monkeypatch):

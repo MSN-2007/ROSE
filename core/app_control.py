@@ -91,19 +91,24 @@ def make_shortcut(folder: Path | None = None) -> Path:
     if not WINDOWS:
         raise RuntimeError("Shortcuts are only made on Windows.")
     import pythoncom
-    from win32com.client import Dispatch
     pythoncom.CoInitialize()   # this may run on a worker thread
     try:
-        shell = Dispatch("WScript.Shell")
-        path = Path(folder or shell.SpecialFolders("Desktop")) / "ROSE.lnk"
-        quiet = Path(sys.executable).with_name("pythonw.exe")
-        link = shell.CreateShortCut(str(path))
-        link.TargetPath = str(quiet if quiet.exists() else sys.executable)
-        link.Arguments = f'"{ROOT / "main.py"}"'
-        link.WorkingDirectory = str(ROOT)
-        link.Description = "ROSE, your assistant"
-        link.IconLocation = str(ROOT / "config" / "rose.ico")
-        link.save()
-        return path
+        return _write_shortcut(folder)
     finally:
         pythoncom.CoUninitialize()
+
+
+def _write_shortcut(folder: Path | None) -> Path:
+    """A function of its own, so its COM objects are gone before CoUninitialize. Otherwise Python can crash."""
+    from win32com.client import Dispatch
+    shell = Dispatch("WScript.Shell")
+    path = Path(folder or shell.SpecialFolders("Desktop")) / "ROSE.lnk"
+    quiet = Path(sys.executable).with_name("pythonw.exe")
+    link = shell.CreateShortCut(str(path))
+    link.TargetPath = str(quiet if quiet.exists() else sys.executable)
+    link.Arguments = f'"{ROOT / "main.py"}"'
+    link.WorkingDirectory = str(ROOT)
+    link.Description = "ROSE, your assistant"
+    link.IconLocation = str(ROOT / "config" / "rose.ico")
+    link.save()
+    return path
