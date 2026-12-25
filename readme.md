@@ -30,6 +30,18 @@ learns how you like things, and waits for your **yes** before anything risky.
 
 ## Get started
 
+### Windows: download and open
+
+<p><a href="https://github.com/MSN-2007/ROSE/releases/latest/download/ROSE-Setup.exe"><img src="https://img.shields.io/badge/Download_ROSE_for_Windows-60_MB-ff7d9d?style=for-the-badge&labelColor=0f2a23" alt="Download ROSE for Windows, 60 MB"></a></p>
+
+1. Open `ROSE-Setup.exe`. You don't need Python, Git or an administrator. It isn't signed yet, so Windows may show a blue warning: choose **More info**, then **Run anyway**.
+2. ROSE opens and helps you get a language model.
+3. Add voice and other large parts in **Settings** when you want them.
+
+Updates are in **Settings** too. If you remove ROSE, your conversations and settings stay in `%LOCALAPPDATA%\Programs\ROSE` until you delete that folder.
+
+### From the source
+
 You need [Python 3.11 or newer](https://www.python.org/downloads/) and Git.
 
 ```bash

@@ -82,7 +82,7 @@ Agents: only build items under "Core roadmap." Items under "Proposed additions" 
 - [x] Core install of 65 MB instead of 324 MB; voice, browser control, camera and desktop window are added in Settings (ref: core/extras.py)
 - [x] First start in the dashboard: get Ollama, download a model with progress, or use Gemini (ref: core/local_models.py)
 - [x] Update, start again, close and desktop icon from Settings; ROSE runs only once (ref: core/app_control.py)
-- [~] Windows installer that needs neither Python nor Git, and updates itself; built and tested by the workflow, not yet published (ref: packaging/)
+- [x] Windows installer that needs neither Python nor Git, and updates itself. Not signed (ref: packaging/)
 
 ## Phase 8 — Everyday helpers (approved by the user on 2026-12-24)
 - [x] Session handoff between desktop and phone: one conversation, and a device that joins mid-answer sees that ROSE is working (ref: dashboard/server.py)

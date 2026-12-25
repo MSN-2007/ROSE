@@ -306,3 +306,11 @@ Copy and append this template under **Agent Activity Log** (newest entries at th
   - Installing again replaces the Python inside, so extra parts have to be added again. Updating from Settings keeps them.
   - `kokoro-onnx` needs Python 3.13 or older. The installer brings 3.12.
 - **Handoff / Next Step:** Publish the first version from the "Windows installer" workflow, when the owner agrees. The installer isn't signed, so Windows shows a warning.
+
+### [2026-12-25 UTC] — 404Vardan (cloud session) — First Windows release
+- **Branch / Commit:** `main`, tag `v1.0.0`
+- **Scope:** Version 1.0.0 is published at the owner's request. To publish another, run the "Windows installer" workflow with a version.
+- **Files Touched:** `core/logs.py`, `core/extras.py`, `readme.md`, tests
+- **Verification:** On Windows the workflow installed ROSE, opened it as its icon does, added Natural voice, made speech, restarted, closed and removed it. Conversations and settings stayed.
+- **Decisions / Gotchas:** Opened from its icon, ROSE has no console and `sys.stdout` is None. The dashboard and pip both failed on that. Test such changes with `pythonw.exe`.
+- **Handoff / Next Step:** Signing the installer would remove the Windows warning.
