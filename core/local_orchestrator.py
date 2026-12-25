@@ -502,7 +502,7 @@ class LocalOrchestrator:
             # Load it and let it read the instructions now, so the first answer doesn't have to wait for that.
             threading.Thread(target=warmup_model, args=(build_system_prompt(), select_tools("")), daemon=True).start()
         else:
-            self._log(f"SYS: No language model at {url}. Instant commands still work. Install Ollama from "
+            self._log(f"SYS: No language model at {url}. Instant commands still work. The chat page helps you get one. Or install Ollama from "
                       f"https://ollama.com, then run: ollama pull {model}")
         stream = None
         try:

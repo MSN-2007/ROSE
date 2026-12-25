@@ -67,7 +67,7 @@ def test_adding_a_part(local, monkeypatch):
     asked = []
     monkeypatch.setattr(extras, "install", lambda name: asked.append(name) or name in extras.EXTRAS or extras_error(name))
     assert local.post("/api/extras/voice", headers={"Authorization": "Bearer nobody"}).status_code == 401
-    assert "start it again" in local.post("/api/extras/voice").json()["message"] and asked == ["voice"]
+    assert "Start ROSE again" in local.post("/api/extras/voice").json()["message"] and asked == ["voice"]
 
 
 def extras_error(name):

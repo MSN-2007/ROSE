@@ -26,6 +26,7 @@ if _platform.system() == "Windows":
 import argparse
 import asyncio
 import logging
+import os
 import re
 import threading
 import time
@@ -226,13 +227,22 @@ class RoseApp:
     def _tool_shutdown(self, args: dict[str, Any]) -> str:
         self.ui.write_log("SYS: Shutting down.")
 
-        async def _stop() -> None:
-            await self._save_session_summary()
-            await asyncio.sleep(1.5)
-            import os
-            os._exit(0)
-        self._post(_stop())
+        self._post(self._leave(again=False))
         return "Goodbye."
+
+    async def _leave(self, again: bool) -> None:
+        """Stop ROSE, and start it afresh when `again` is set. Waits for the reply to reach the page."""
+        from core.meeting import get_recorder
+        await asyncio.sleep(1)
+        await asyncio.to_thread(get_recorder().halt)   # keeps what was recorded so far
+        try:
+            await asyncio.wait_for(self._save_session_summary(), 20)
+        except asyncio.TimeoutError:
+            pass
+        if again:
+            from core.app_control import start_again
+            start_again()
+        os._exit(0)
 
     # ── Speech state ─────────────────────────────────────────────────────────
 
@@ -933,6 +943,7 @@ class RoseApp:
             self._dashboard.set_connect_callback(self._on_phone_connected)
             self._dashboard.set_reset_callback(self._switch_conversation)
             self._dashboard.set_interrupt_callback(self.interrupt)
+            self._dashboard.set_leave_callback(lambda again: self._spawn(self._leave(again)))
             self._spawn(self._safely("Dashboard", self._dashboard.serve()))
             self._spawn(self._process_dashboard_commands())
         except Exception as e:
@@ -1035,10 +1046,17 @@ def main() -> None:
     setup_logging()
     get_trace_logger().close_open_runs()
     from core import extras
+    from core.app_control import RESTARTED, already_running
     from core.headless_ui import HeadlessUI, open_dashboard
+    restarted = RESTARTED in os.environ
+    if already_running():
+        print("ROSE is already running. Its dashboard is at http://localhost:8000")
+        if not args.headless:
+            open_dashboard(wait=5)
+        return
     if args.headless or not extras.have("desktop"):
         ui: Any = HeadlessUI()
-        if not args.headless:   # without the desktop window, the dashboard opens in one of its own
+        if not args.headless and not restarted:   # without the desktop window, the dashboard opens in one of its own
             threading.Thread(target=open_dashboard, daemon=True).start()
     else:
         from ui import JarvisUI

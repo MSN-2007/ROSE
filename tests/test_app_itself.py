@@ -1,0 +1,149 @@
+"""Getting a model, restarting, updating, the shortcut and running only once."""
+from __future__ import annotations
+
+import http.server
+import json
+import subprocess
+import sys
+import threading
+import time
+
+import pytest
+
+from core import app_control, extras, local_models
+
+
+@pytest.fixture
+def web():
+    """A small local web server. Set `.answer` to the bytes it returns."""
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a): ...
+
+        def _reply(self):
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(self.server.answer)
+        do_GET = do_POST = _reply
+    s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    s.answer = b""
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    yield s
+    s.shutdown()
+
+
+@pytest.fixture
+def download(web, monkeypatch):
+    monkeypatch.setattr(local_models, "_url", lambda: f"http://127.0.0.1:{web.server_port}")
+
+    def run(*parts, model="tiny:1b"):
+        web.answer = b"\n".join(json.dumps(p).encode() for p in parts)
+        d = local_models.Download()
+        d.start(model)
+        end = time.monotonic() + 10
+        while d.active and time.monotonic() < end:
+            time.sleep(0.02)
+        return d.state()
+    return run
+
+
+def test_a_finished_download_is_used(download, isolated):
+    from memory.config_manager import load_api_keys
+    s = download({"status": "pulling manifest"}, {"status": "pulling a", "digest": "a", "total": 100, "completed": 100},
+                 {"status": "pulling b", "digest": "b", "total": 50, "completed": 50}, {"status": "success"})
+    assert (s["step"], s["done"], s["total"], s["error"], s["active"]) == ("Ready", 150, 150, "", False)
+    assert load_api_keys()["llm_model"] == "tiny:1b" and load_api_keys()["mode"] == "local"
+
+
+@pytest.mark.parametrize("parts,says", [
+    ([{"error": "file does not exist"}], "file does not exist"),
+    ([{"status": "pulling a", "digest": "a", "total": 100, "completed": 10}], "ended early"),
+    ([{"status": "pulling a", "digest": "a", "total": 10**16, "completed": 0}], "free space")])
+def test_a_download_that_fails_changes_nothing(download, isolated, parts, says):
+    from memory.config_manager import load_api_keys
+    before = load_api_keys().get("llm_model")
+    s = download(*parts)
+    assert says in s["error"] and s["step"] != "Ready" and load_api_keys().get("llm_model") == before
+
+
+def test_only_model_names_are_downloaded(local):
+    for name in ("", "../x", "a b", "--help", "x;y"):
+        assert not local.post("/api/models/download", json={"model": name}).json()["ok"]
+
+
+def test_only_one_rose_at_a_time(web, monkeypatch):
+    monkeypatch.delenv(app_control.RESTARTED, raising=False)
+    web.answer = b"<html>something else</html>"
+    assert not app_control.already_running(web.server_port)
+    web.answer = b'<meta name="rose-token" content="">'
+    assert app_control.already_running(web.server_port)
+
+
+def test_restart_and_close(server, local):
+    assert local.post("/api/app/restart").status_code == 409
+    asked = []
+    server.set_leave_callback(asked.append)
+    assert local.post("/api/app/restart").json()["ok"] and local.post("/api/app/close").json()["ok"] and asked == [True, False]
+    assert local.post("/api/app/close", headers={"x-forwarded-for": "1.2.3.4"}).status_code == 403
+    assert local.post("/api/app/update", headers={"x-forwarded-for": "1.2.3.4"}).status_code == 403
+    assert local.post("/api/app/nonsense").status_code == 404
+
+
+@pytest.fixture
+def copies(tmp_path, monkeypatch):
+    """A stand-in for GitHub and a copy of it that app_control works on."""
+    def git(where, *args):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=where, check=True, capture_output=True)
+    source, copy = tmp_path / "source", tmp_path / "copy"
+    source.mkdir()
+    git(source, "init", "-b", "main")
+
+    def publish(name, text, say):
+        (source / name).write_text(text)
+        git(source, "add", "-A")
+        git(source, "commit", "-m", say)
+    publish("a.txt", "one", "first")
+    git(tmp_path, "clone", str(source), str(copy))
+    monkeypatch.setattr(app_control, "ROOT", copy)
+    installed = []
+    monkeypatch.setattr(extras, "pip_install", lambda python, file: installed.append(file.name))
+    return copy, publish, installed
+
+
+def test_update(copies):
+    copy, publish, installed = copies
+    assert app_control.update() == "ROSE is up to date."
+    publish("a.txt", "two", "feat: better")
+    assert app_control.check_update() == {"news": ["feat: better"], "count": 1} and (copy / "a.txt").read_text() == "one"
+    assert "1 change" in app_control.update() and (copy / "a.txt").read_text() == "two" and not installed
+    publish("requirements.txt", "x", "feat: new package")
+    app_control.update()
+    assert installed == ["requirements.txt"]
+
+
+def test_an_update_never_overwrites_local_work(copies):
+    copy, publish, _ = copies
+    publish("a.txt", "two", "feat: better")
+    (copy / "a.txt").write_text("mine")
+    with pytest.raises(RuntimeError, match="changed on this computer"):
+        app_control.update()
+    assert (copy / "a.txt").read_text() == "mine"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows shortcuts")
+def test_the_shortcut_opens_rose(tmp_path):
+    from win32com.client import Dispatch
+    link = Dispatch("WScript.Shell").CreateShortCut(str(app_control.make_shortcut(tmp_path)))
+    assert "main.py" in link.Arguments and "python" in link.TargetPath.lower() and "rose.ico" in link.IconLocation
+
+
+def test_hinglish_uses_the_model_trained_for_it(monkeypatch):
+    fw = pytest.importorskip("faster_whisper")
+    from core import stt
+    asked = []
+    monkeypatch.setattr(fw, "WhisperModel", lambda name, **k: asked.append((name, k.get("revision"))))
+    engine = stt.WhisperSTT("base", stt.MIXED)
+    assert asked[-1] == (stt.HINGLISH_MODEL, stt.HINGLISH_REVISION) and engine._language == "en"
+    stt.WhisperSTT("small", stt.MIXED)
+    stt.WhisperSTT("base", "en")
+    assert [a[0] for a in asked[-2:]] == ["small", "base"]

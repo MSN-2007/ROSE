@@ -91,6 +91,7 @@ class DashboardServer:
         self._connect_callback: Callable[[], None] | None = None
         self._reset_callback: Callable[[list | None], Awaitable[bool]] | None = None
         self._interrupt_callback: Callable[[], None] | None = None
+        self._leave_callback: Callable[[bool], Any] | None = None
         self._remote: uvicorn.Server | None = None
         self._remote_task: asyncio.Task | None = None
         self._jobs: set[asyncio.Task] = set()
@@ -119,6 +120,10 @@ class DashboardServer:
 
     def set_interrupt_callback(self, fn: Callable[[], None]) -> None:
         self._interrupt_callback = fn
+
+    def set_leave_callback(self, fn: Callable[[bool], Any]) -> None:
+        """Called with True to start ROSE again, with False to close it."""
+        self._leave_callback = fn
 
     async def _switch(self, change: Callable[[], bool]) -> bool:
         """Move to another conversation: finish the current answer, switch, then tell the engine and the pages."""
@@ -419,11 +424,73 @@ class DashboardServer:
                     online = True
                 except Exception:
                     models, online = [], False
-                return {"mode": get_mode(), "model": model, "model_online": online, "models": models, "cloud": cloud,
+                chat = [m for m in models if m and "embed" not in m]
+                return {"needs_model": get_mode() == "local" and get_llm_provider() == "ollama" and not chat,
+                        "mode": get_mode(), "model": model, "model_online": online, "models": models, "cloud": cloud,
                         "cpu": psutil.cpu_percent(interval=0.1), "ram": psutil.virtual_memory().percent,
                         "disk": psutil.disk_usage(str(BASE_DIR)).percent}
             return {**await asyncio.to_thread(collect), "pending": len(get_security_broker().get_pending_approvals()), "meeting": get_recorder().state(),
                     "assistant_name": load_api_keys().get("assistant_name") or "ROSE"}
+
+        # The language model on this computer
+        @app.get("/api/models", dependencies=api)
+        async def models_get() -> dict:
+            from core.local_models import status
+            return await asyncio.to_thread(status)
+
+        @app.post("/api/models/wake", dependencies=api)
+        async def models_wake() -> dict:
+            """Start Ollama when it is installed but not running."""
+            from core.llm_client import ensure_ollama_running
+            return {"ok": True, "running": await asyncio.to_thread(ensure_ollama_running)}
+
+        @app.post("/api/models/download", dependencies=api)
+        async def models_download(data: dict = Depends(body)) -> dict:
+            from core.local_models import get_download
+            try:
+                get_download().start(str(data.get("model") or ""))
+            except (RuntimeError, ValueError) as e:
+                return {"ok": False, "error": str(e)}
+            return {"ok": True}
+
+        @app.delete("/api/models/download", dependencies=api)
+        async def models_cancel() -> dict:
+            from core.local_models import get_download
+            get_download().cancel()
+            return {"ok": True}
+
+        # ROSE itself
+        def here(req: Request) -> None:
+            if not self._is_local(req):
+                raise HTTPException(403, "Do this on the computer ROSE runs on.")
+
+        def leave(again: bool) -> dict:
+            if not self._leave_callback:
+                raise HTTPException(409, "ROSE can't do that while it is still starting.")
+            self._leave_callback(again)
+            return {"ok": True}
+
+        @app.post("/api/app/restart", dependencies=api)
+        async def app_restart() -> dict:
+            return leave(True)
+
+        @app.post("/api/app/close", dependencies=[*api, Depends(here)])
+        async def app_close() -> dict:
+            return leave(False)
+
+        @app.post("/api/app/{action}", dependencies=[*api, Depends(here)])
+        async def app_action(action: str) -> dict:
+            from core import app_control
+            try:
+                if action == "check":
+                    return {"ok": True, **await asyncio.to_thread(app_control.check_update)}
+                if action == "update":
+                    return {"ok": True, "message": await asyncio.to_thread(app_control.update)}
+                if action == "shortcut":
+                    return {"ok": True, "message": f"Saved {await asyncio.to_thread(app_control.make_shortcut)}."}
+            except Exception as e:
+                return {"ok": False, "error": str(e)}
+            raise HTTPException(404, "Unknown action.")
 
         # Extra parts
         @app.get("/api/extras", dependencies=api)
@@ -440,7 +507,7 @@ class DashboardServer:
                 raise HTTPException(404, str(e)) from None
             except RuntimeError as e:
                 return {"ok": False, "error": str(e)}
-            return {"ok": True, "message": f"{extras.EXTRAS[name].title} is added. Close ROSE and start it again to use it."}
+            return {"ok": True, "message": f"{extras.EXTRAS[name].title} is added. Start ROSE again to use it.", "restart": True}
 
         # Meetings
         @app.get("/api/meetings", dependencies=api)

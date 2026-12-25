@@ -14,7 +14,7 @@ Agents: only build items under "Core roadmap." Items under "Proposed additions" 
 - [x] Three.js pages, tested in a hidden browser before saving (ref: actions/page_3d.py)
 - [x] Hybrid keyboard text and voice input (ref: Mark-L)
 - [x] Hindi and Hinglish requests, instant commands and replies, typed (tried with Qwen3.5 4B)
-- [~] Spoken Hinglish: setting and Hindi voice are built, but the default speech model is too weak and the voice is untested
+- [~] Spoken Hinglish: setting and Hindi voice are built, with a speech model trained for Hinglish by default (ref: core/stt.py). The voice is untested
 - [x] Silent auto language detection & adaptation (ref: Mark-L)
 
 ## Phase 2 — System access, RAG, security
@@ -80,6 +80,8 @@ Agents: only build items under "Core roadmap." Items under "Proposed additions" 
 
 ## Phase 9 — Small install (requested by the user on 2026-12-25)
 - [x] Core install of 65 MB instead of 324 MB; voice, browser control, camera and desktop window are added in Settings (ref: core/extras.py)
+- [x] First start in the dashboard: get Ollama, download a model with progress, or use Gemini (ref: core/local_models.py)
+- [x] Update, start again, close and desktop icon from Settings; ROSE runs only once (ref: core/app_control.py)
 
 ## Phase 8 — Everyday helpers (approved by the user on 2026-12-24)
 - [x] Session handoff between desktop and phone: one conversation, and a device that joins mid-answer sees that ROSE is working (ref: dashboard/server.py)

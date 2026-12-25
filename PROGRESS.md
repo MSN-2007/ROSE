@@ -576,3 +576,15 @@
 **Decisions/assumptions made:** The desktop window is optional, because the dashboard does everything and opens in its own window.
 **Open questions / blockers:** none
 **Next recommended task:** Try it on a real Windows computer.
+
+---
+
+## Session 23 — 2026-12-25 — 404Vardan (cloud session)
+
+**Worked on:** The first start, running ROSE without a terminal, and Hinglish speech.
+**Status change:** Phase 9: two more items `[x]`
+**Files touched:** see the matching entry in `LOGS.md`
+**Tests:** whole suite, a browser run of the first start, and a restart on Windows in the workflow
+**Decisions/assumptions made:** Updates come from `main` on GitHub and only when asked.
+**Open questions / blockers:** none
+**Next recommended task:** Try it on a real Windows computer.

@@ -12,6 +12,8 @@ import numpy as np
 from core.extras import explain, have, missing
 
 MIXED = "en+hi"
+# A Whisper base trained on Hinglish, 78 MB, Apache-2.0. It writes Hindi in Latin letters when asked for English.
+HINGLISH_MODEL, HINGLISH_REVISION = "MSpider3/whisper-hindi2hinglish-swift-ct2", "484362f23d657c07c2762ce1c52d7b4a7ab49d25"
 _shared: tuple[tuple[str, str], Any] | None = None
 _lock = threading.Lock()
 
@@ -62,6 +64,9 @@ class WhisperSTT:
         self._model = None
         self.error = ""
         self._mixed = language == MIXED     # English, Hindi or both in one sentence
+        revision = None
+        if self._mixed and model_name in ("tiny", "base"):   # the larger general models are the user's own choice
+            model_name, revision, self._mixed, language = HINGLISH_MODEL, HINGLISH_REVISION, False, "en"
         self._language = None if (not language or language.strip().lower() == "auto") else language.strip().lower()
         try:
             from faster_whisper import WhisperModel
@@ -73,7 +78,7 @@ class WhisperSTT:
             except Exception:
                 device, compute = "cpu", "int8"
 
-            self._model = WhisperModel(model_name, device=device, compute_type=compute)
+            self._model = WhisperModel(model_name, device=device, compute_type=compute, revision=revision)
             print(f"[STT] Whisper '{model_name}' ready ({device})")
         except Exception as e:
             self.error = explain(e).splitlines()[0][:200] if str(e) else type(e).__name__

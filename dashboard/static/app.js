@@ -17,6 +17,7 @@ function h(tag, props = {}, ...kids) {
 }
 
 // ── Session ────────────────────────────────────────────────────────────────
+const opened = Date.now(), atHome = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
 let token = document.querySelector("meta[name=rose-token]").content || sessionStorage.getItem("rose_token") || "";
 
 async function resume() {
@@ -28,7 +29,9 @@ async function resume() {
     if (res && res.status === 401) localStorage.removeItem("rose_device");
     if (!res) return false;
   }
-  location.replace("/login");
+  // On ROSE's own computer the page carries its key, and a restart makes a new one.
+  if (atHome && Date.now() - opened > 3000) location.reload();
+  else location.replace("/login");
   return false;
 }
 
@@ -271,7 +274,12 @@ function stopMeeting() {
   void act(api("/api/meetings/stop", { body: {} }), "The meeting notes are ready.", false).then(() => { if (current === "meetings") void show("meetings", false); });
 }
 let engine = null;
-async function refreshEngine() { engine = await api("/api/overview"); drawNav(); showRecording(engine.meeting); }
+async function refreshEngine() {
+  const before = !!engine?.needs_model;
+  engine = await api("/api/overview");
+  drawNav(); showRecording(engine.meeting);
+  if (!!engine.needs_model !== before && current === "chat" && !$("message")?.value) void show("chat", false);
+}
 
 // ── Microphone ─────────────────────────────────────────────────────────────
 let mic = null, dictation = null;
@@ -430,6 +438,63 @@ function phonesBlock(s, away) {
 }
 // Large parts that are not in the first install.
 const adding = new Set();
+let needsRestart = false;
+async function restart() {
+  const r = await api("/api/app/restart", { method: "POST" });
+  if (r.ok === false) { toast(r.error); return; }
+  toast("ROSE is starting again. This page comes back by itself.");
+}
+const gb = (n) => (n / 1e9).toFixed(1);
+// Getting a language model: shown in the chat until there is one, and in Settings.
+function modelSetup(done) {
+  const box = h("div", { class: "setup" });
+  let watched = false;   // only a download seen running is announced, or Settings would redraw without end
+  const draw = async () => {
+    const m = await api("/api/models"), d = m.download || {};
+    if (m.ok === false) { box.replaceChildren(empty(m.error)); return; }
+    if (d.active) {
+      watched = true;
+      const share = d.total ? d.done / d.total : 0;
+      box.replaceChildren(h("h2", {}, `Getting ${d.model}`), h("progress", { max: 1, ...(d.total ? { value: share } : {}), "aria-label": "Download" }),
+        h("p", { class: "hint" }, d.total ? `${d.step}: ${gb(d.done)} of ${gb(d.total)} GB. You can close this page. ROSE has to stay open.` : `${d.step}…`),
+        h("div", { class: "row" }, h("button", { onclick: async () => { await api("/api/models/download", { method: "DELETE" }); setTimeout(draw, 1200); } }, "Stop")));
+      if (box.isConnected) setTimeout(draw, 1000);
+      return;
+    }
+    if (watched && done && d.step === "Ready" && !d.error) { done(); return; }
+    const get = (name) => async () => { const r = await api("/api/models/download", { body: { model: name } }); if (r.ok === false) toast(r.error); void draw(); };
+    const problem = d.error && h("p", { class: "bad" }, d.error);
+    const online = h("details", {}, h("summary", {}, "Use Google Gemini instead, with nothing to download"),
+      form("Save and start again", async (v) => { const r = await act(api("/api/settings", { body: { mode: "gemini", gemini_api_key: v.key } }), "Saved.", false); if (r.ok !== false) await restart(); },
+        field("Gemini API key", "key", { type: "password", required: true, autocomplete: "off" }, "Your voice and requests then go to Google.")));
+    if (!m.running) box.replaceChildren(h("h2", {}, m.installed ? "Ollama isn't running" : "One step before we can talk"),
+      h("p", {}, m.installed ? "Ollama runs the language model on this computer. ROSE can start it." : "ROSE thinks with a language model on this computer, so your words stay here. A free program called Ollama runs it."), problem,
+      h("div", { class: "row" }, !m.installed && h("a", { class: "button primary", href: m.guide, target: "_blank", rel: "noreferrer" }, "Get Ollama"),
+        h("button", { class: m.installed ? "primary" : "", onclick: async (e) => { e.target.disabled = true; const r = await api("/api/models/wake", { method: "POST" }); if (!r.running) toast("I can't find Ollama yet. Finish installing it, then try again."); void draw(); } }, m.installed ? "Start Ollama" : "I've installed it")), online);
+    else if (!m.models.length) box.replaceChildren(h("h2", {}, "Pick a language model"), h("p", {}, "It is downloaded once, a few gigabytes, and then works without internet."), problem,
+      h("div", { class: "row" }, h("button", { class: "primary", onclick: get(m.best) }, `Get ${m.best}, best for this computer`), m.small && h("button", { onclick: get(m.small) }, `Get ${m.small}, smaller but weaker`)), online);
+    else box.replaceChildren(problem || "", h("p", { class: "hint" }, `On this computer: ${m.models.join(", ")}`),
+      h("details", {}, h("summary", {}, "Get another model"), form("Download", async (v) => { await get(v.model)(); }, field("Model name", "model", { required: true, placeholder: m.best }, "Any name from ollama.com/library. ROSE switches to it when it is ready."))));
+  };
+  void draw();
+  return box;
+}
+function appBlock() {
+  const news = h("div", {});
+  const check = async () => {
+    news.replaceChildren(empty("Looking on GitHub…"));
+    const r = await api("/api/app/check", { method: "POST" });
+    news.replaceChildren(...(r.ok === false ? [h("p", { class: "bad" }, r.error)] : !r.count ? [empty("ROSE is up to date.")]
+      : [h("ul", { class: "list" }, r.news.map((n) => li(n))), h("div", { class: "row" }, h("button", { class: "primary", onclick: async (e) => {
+        e.target.disabled = true;
+        const u = await act(api("/api/app/update", { method: "POST" }), "Updated.", false);
+        if (u.ok === false) news.replaceChildren(h("p", { class: "bad" }, u.error)); else await restart();
+      } }, "Update and start again"))]));
+  };
+  return block("ROSE itself", h("div", { class: "row" }, atHome && h("button", { onclick: check }, "Check for updates"), h("button", { onclick: restart }, "Start again"),
+    atHome && navigator.userAgent.includes("Windows") && h("button", { onclick: () => act(api("/api/app/shortcut", { method: "POST" }), "Done.", false) }, "Put ROSE on the desktop"),
+    atHome && h("button", { onclick: async () => { const r = await api("/api/app/close", { method: "POST" }); toast(r.ok === false ? r.error : "ROSE is closed. You can close this window."); } }, "Close ROSE")), news);
+}
 function extrasBlock(list) {
   const add = async (x) => {
     adding.add(x.id);
@@ -438,10 +503,12 @@ function extrasBlock(list) {
     const r = await api(`/api/extras/${x.id}`, { method: "POST" });
     adding.delete(x.id);
     toast(r.message || r.error || "That didn't work.");
+    needsRestart ||= !!r.restart;
     if (current === "settings") void show("settings", false);
   };
   return block("Extra parts", h("p", { class: "hint" }, "ROSE starts small. Add what you want to use, then start ROSE again."),
-    rows(list, (x) => li(`${x.title}, ${x.megabytes} MB`, x.about, x.added ? h("span", { class: "good" }, "Added") : adding.has(x.id) ? h("span", {}, "Adding…") : h("button", { onclick: () => add(x) }, "Add"))));
+    rows(list, (x) => li(`${x.title}, ${x.megabytes} MB`, x.about, x.added ? h("span", { class: "good" }, "Added") : adding.has(x.id) ? h("span", {}, "Adding…") : h("button", { onclick: () => add(x) }, "Add"))),
+    needsRestart && h("div", { class: "row" }, h("button", { class: "primary", onclick: restart }, "Start ROSE again")));
 }
 function clusterBlock(c) {
   if (!c.running) return block("Several computers as one", h("p", { class: "hint" }, "exo joins the computers on your network to run a model that is too large for one. Install and start it on each, then come back here. ", h("a", { href: c.guide, target: "_blank", rel: "noreferrer" }, "How to install exo")));
@@ -563,8 +630,9 @@ const views = {
       else toast(res.error);
     } });
     return h("div", { class: "chat empty" },
-      h("div", { class: "bloom" }, (rose.slot = roseCanvas()), h("h1", {}, "What should we make?"), h("p", { id: "status" }, STATUS[rose.state]),
-        h("div", { class: "ideas" }, IDEAS.map((t) => h("button", { onclick: () => send(t) }, t)))),
+      h("div", { class: "bloom" }, (rose.slot = roseCanvas()), h("h1", {}, "What should we make?"), h("p", { id: "status" }, engine?.needs_model ? "Needs a language model" : STATUS[rose.state]),
+        engine?.needs_model ? modelSetup(async () => { await refreshEngine(); toast("The model is ready. Say hello."); void show("chat", false); })
+          : h("div", { class: "ideas" }, IDEAS.map((t) => h("button", { onclick: () => send(t) }, t)))),
       h("div", { id: "log", class: "log", role: "log", "aria-live": "polite" }),
       h("form", { class: "composer", onsubmit: (e) => {
         e.preventDefault();
@@ -779,7 +847,7 @@ const views = {
         h("h2", {}, "You"), field("Your name", "user_name", { value: s.user_name }), field("Assistant's name", "assistant_name", { value: s.assistant_name }), field("City", "city", { value: s.city }, "Used for the weather in your briefing."),
         h("h2", {}, "Engine"), field("Where ROSE thinks", "mode", { options: [["local", "On this computer (private)"], ["gemini", "Google Gemini (cloud)"]], value: s.mode }, "Gemini mode sends your voice and requests to Google."),
         field("Gemini API key", "gemini_api_key", { type: "password", autocomplete: "off", placeholder: s.gemini_key_set ? "Saved. Leave empty to keep it" : "" }),
-        field("Local model", "llm_model", o.models?.length ? { options: models, value: s.llm_model } : { value: s.llm_model }, o.model_online ? "Larger models follow skills and use tools more reliably." : "The model server isn't running. Install Ollama from ollama.com, then run: ollama pull " + s.llm_model),
+        field("Local model", "llm_model", o.models?.length ? { options: models, value: s.llm_model } : { value: s.llm_model }, o.model_online ? "Larger models follow skills and use tools more reliably." : "The model server isn't running. See Models on this computer, below."),
         toggle("Think before answering", "Better on hard problems, but much slower. Only for models that can.", s.llm_thinking, null, "llm_thinking"),
         field("Model server", "llm_provider", { options: [["ollama", "Ollama"], ["openai", "LM Studio, Jan or another OpenAI-style server"]], value: s.llm_provider }), field("Server address", "llm_url", { value: s.llm_url }, "A hosted OpenAI-style service works too. Your requests then leave this computer."),
         field("Key for that service", "llm_api_key", { type: "password", autocomplete: "off", placeholder: s.llm_key_set ? "Saved. Leave empty to keep it" : "" }, "Only for hosted services. Not needed for Ollama."),
@@ -790,8 +858,9 @@ const views = {
         h("h2", {}, "Behaviour"), toggle("Learn from me", "Remember corrections and suggest new skills.", s.learning_enabled, null, "learning_enabled"),
         toggle("Start with this computer", "ROSE opens when you sign in.", s.autostart, null, "autostart"), toggle("Morning briefing", "When ROSE starts.", s.morning_brief_enabled, null, "morning_brief_enabled"), toggle("Speak up now and then", "A short check-in after a long silence.", s.proactive_enabled, null, "proactive_enabled"),
         field("Quiet from", "quiet_from", { type: "time", value: s.quiet_from }, "In quiet hours ROSE holds headlines and check-ins, and doesn't read warnings aloud. Leave both empty to turn this off."), field("Quiet until", "quiet_to", { type: "time", value: s.quiet_to })),
+      s.mode === "local" && s.llm_provider === "ollama" && block("Models on this computer", modelSetup(() => { void refreshEngine(); void show("settings", false); })),
       block("Appearance", h("div", { class: "form" }, h("div", {}, h("label", { htmlFor: "theme" }, "Theme"), h("select", { id: "theme", onchange: (e) => { localStorage.setItem("rose_theme", e.target.value); applyTheme(); } }, [["dark", "Dark"], ["light", "Light"], ["auto", "Match this device"]].map(([v, t]) => h("option", { value: v, selected: v === theme }, t)))))),
-      extrasBlock(parts.extras), wakeBlock(s), cloneBlock(s), phonesBlock(s, away), clusterBlock(group));
+      extrasBlock(parts.extras), wakeBlock(s), cloneBlock(s), phonesBlock(s, away), clusterBlock(group), appBlock());
   } },
 };
 

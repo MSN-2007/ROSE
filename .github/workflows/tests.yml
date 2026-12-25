@@ -40,3 +40,32 @@ jobs:
           .venv/Scripts/python.exe main.py --headless > app.txt 2>&1 &
           curl -sf --retry 40 --retry-delay 1 --retry-all-errors http://localhost:8000/ | grep -q rose-token || { cat app.txt; exit 1; }
           cat app.txt
+          .venv/Scripts/python.exe - <<'PY'
+          import json, re, time, urllib.request as u
+          def token():
+              return re.search(r'rose-token" content="([^"]+)', u.urlopen("http://localhost:8000/", timeout=3).read().decode())[1]
+          def post(path, key):
+              return json.load(u.urlopen(u.Request("http://localhost:8000" + path, b"{}", {"Authorization": "Bearer " + key}), timeout=30))
+          old = token()
+          print(post("/api/app/shortcut", old))
+          assert post("/api/app/restart", old)["ok"]
+          for _ in range(40):
+              time.sleep(1)
+              try:
+                  new = token()
+              except OSError:
+                  continue
+              if new != old:
+                  break
+          else:
+              raise SystemExit("ROSE did not come back after a restart")
+          print("restarted")
+          assert post("/api/app/close", new)["ok"]
+          time.sleep(6)
+          try:
+              token()
+          except OSError:
+              print("closed")
+          else:
+              raise SystemExit("ROSE is still running")
+          PY

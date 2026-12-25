@@ -22,7 +22,7 @@ Add items here when handing off incomplete work, follow-up tests, or review task
 
 | Priority | Task / Scope | Target Files | From Agent | Status | Details / Next Step |
 |---|---|---|---|---|---|
-| Normal | Finish spoken Hinglish | `core/stt.py`, `core/tts.py` | 404Vardan | Open | Use `MSpider3/whisper-hindi2hinglish-swift-ct2` at revision `484362f` (Apache-2.0) for `stt_language` "en+hi". 8 real clips: 34% of words wrong, against 61% for `base`, and about twice as fast. Then try Kokoro's Hindi voice, which needs Python 3.12 or older |
+| Normal | Finish spoken Hinglish | `core/tts.py` | 404Vardan | Open | The speech model is in place. Left: try Kokoro's Hindi voice, which needs Python 3.12 or older |
 | Normal | Background wake-word listener | `core/wake_word.py`, `core/local_orchestrator.py` | Antigravity | Done | Built. Try it with real microphones and voices |
 
 ---
@@ -287,3 +287,11 @@ Copy and append this template under **Agent Activity Log** (newest entries at th
 - **Verification:** A fresh install on Linux took 12 seconds. ROSE started, Voice was added with the button and transcribed a real recording after a restart.
 - **Decisions / Gotchas:** An existing `.venv` keeps everything it has. Without the desktop window, ROSE opens as an app window in Edge or Chrome.
 - **Handoff / Next Step:** Try the app window and each Add button on a real Windows computer.
+
+### [2026-12-25 UTC] — 404Vardan (cloud session) — First start, updates and Hinglish speech
+- **Branch / Commit:** `main`
+- **Scope:** Without a language model the chat page helps to get one, with progress. Settings can update, restart and close ROSE and make a desktop icon. A second start opens the running ROSE. "English, Hindi and Hinglish" uses the speech model from the handoff queue unless a larger one is chosen.
+- **Files Touched:** `core/local_models.py`, `core/app_control.py`, `config/rose.ico` (new), `core/stt.py`, `main.py`, `dashboard/`, `tests/test_app_itself.py`, workflow
+- **Verification:** In a browser with a stand-in Ollama: no model, download, chat, restart, close. The speech model transcribed a real English recording. The workflow restarts and closes ROSE on Windows.
+- **Decisions / Gotchas:** Updates only fast-forward `main`, and stop when tracked files were changed here. ROSE's own start messages count as chat, so the setup card must not depend on an empty chat.
+- **Handoff / Next Step:** Real Ollama download on a Windows computer; Hinglish with a real microphone.

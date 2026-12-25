@@ -50,6 +50,8 @@ Setup downloads a small core of about 65 MB, then offers the language model, whi
 | **A smaller local model** | A smaller download, but it makes more mistakes |
 | **None** | Use Google Gemini or another online model with your own key. Add it in Settings |
 
+You can skip this in setup. ROSE's chat page then helps you get a model and shows how far the download is.
+
 Run setup again any time: finished steps are skipped.
 
 **Add the rest when you want it**, in Settings under **Extra parts**:
@@ -86,6 +88,8 @@ python setup.py --check
 ```
 
 ROSE opens in a window of its own, and in any browser at **http://localhost:8000**. To use Google's live voice model instead of a local one, enter a Gemini API key in Settings.
+
+In Settings, under **ROSE itself**, you can check for updates, start ROSE again, close it, or put an icon on the Windows desktop. Updates never overwrite files you changed.
 
 ### Without any window
 

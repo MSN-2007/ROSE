@@ -91,6 +91,11 @@ table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:.5rem .8
 .chat:not(.empty) .bloom canvas{width:5rem;height:5rem}
 .chat:not(.empty) .bloom h1,.chat:not(.empty) .ideas{display:none}
 .bloom p{color:var(--quiet);min-height:1.6em}
+.setup{display:grid;gap:.8rem;width:min(36rem,100%);justify-items:start;text-align:left}
+.bloom .setup{margin-top:.9rem;background:var(--raised);border:1px solid var(--line);border-radius:.8rem;padding:1.2rem 1.4rem}
+.setup progress,.setup details,.setup .form{width:100%}
+progress{height:.7rem;accent-color:var(--petal)}
+a.button{display:inline-flex;align-items:center;min-height:2.5rem;padding:.42rem 1rem;border-radius:99px;font-weight:550;text-decoration:none}
 .ideas{display:flex;flex-wrap:wrap;gap:.5rem;justify-content:center;margin-top:.9rem}
 .log{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:1.1rem;padding:1rem .2rem}
 .chat.empty .log{display:none}
