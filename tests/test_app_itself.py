@@ -205,3 +205,21 @@ def test_hinglish_uses_the_model_trained_for_it(monkeypatch):
     stt.WhisperSTT("small", stt.MIXED)
     stt.WhisperSTT("base", "en")
     assert [a[0] for a in asked[-2:]] == ["small", "base"]
+
+
+def test_the_dashboard_starts_without_a_console(tmp_path):
+    """Opened from its icon, ROSE has no console: sys.stdout is None."""
+    code = f"""
+import sys, pathlib
+real, sys.stdout, sys.stderr = sys.stdout, None, None
+from core import logs
+logs.LOG_FILE = pathlib.Path({str(tmp_path / 'rose.log')!r})
+logs.setup_logging()
+import uvicorn
+uvicorn.Config(None, log_level="warning")
+print("fine")
+real.write("started")
+"""
+    done = subprocess.run([sys.executable, "-c", code], cwd=app_control.ROOT, capture_output=True, text=True, timeout=60)
+    assert done.stdout == "started", done.stderr
+    assert "fine" in (tmp_path / "rose.log").read_text()

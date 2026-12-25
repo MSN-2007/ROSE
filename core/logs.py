@@ -54,7 +54,14 @@ class _Tee:
             except (OSError, ValueError):
                 pass
 
-    def __getattr__(self, name: str) -> Any:   # encoding, isatty, fileno …
+    def isatty(self) -> bool:   # there is no console when ROSE is opened from its icon
+        return bool(self._console) and self._console.isatty()
+
+    @property
+    def encoding(self) -> str:
+        return getattr(self._console, "encoding", None) or "utf-8"
+
+    def __getattr__(self, name: str) -> Any:   # fileno, buffer …
         return getattr(self._console, name)
 
 

@@ -2,7 +2,7 @@ name: Windows installer
 on:
   push:
     branches: [main]
-    paths: [packaging/**, requirements.txt, requirements/**, main.py, core/app_control.py, core/extras.py, .github/workflows/installer.yml]
+    paths: [packaging/**, core/logs.py, requirements.txt, requirements/**, main.py, core/app_control.py, core/extras.py, .github/workflows/installer.yml]
   workflow_dispatch:
     inputs:
       version:
