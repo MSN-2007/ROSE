@@ -428,6 +428,21 @@ function phonesBlock(s, away) {
     h("div", { class: "row" }, away.state === "ready" && h("button", { onclick: () => invite("/api/away", { on: true }) }, away.on ? "Connect a phone from anywhere" : "Turn on"),
       away.on && h("button", { onclick: () => act(api("/api/away", { body: { on: false } }), "Turned off.") }, "Turn off")), pair);
 }
+// Large parts that are not in the first install.
+const adding = new Set();
+function extrasBlock(list) {
+  const add = async (x) => {
+    adding.add(x.id);
+    toast(`Downloading ${x.megabytes} MB. You can keep using ROSE.`);
+    if (current === "settings") void show("settings", false);
+    const r = await api(`/api/extras/${x.id}`, { method: "POST" });
+    adding.delete(x.id);
+    toast(r.message || r.error || "That didn't work.");
+    if (current === "settings") void show("settings", false);
+  };
+  return block("Extra parts", h("p", { class: "hint" }, "ROSE starts small. Add what you want to use, then start ROSE again."),
+    rows(list, (x) => li(`${x.title}, ${x.megabytes} MB`, x.about, x.added ? h("span", { class: "good" }, "Added") : adding.has(x.id) ? h("span", {}, "Adding…") : h("button", { onclick: () => add(x) }, "Add"))));
+}
 function clusterBlock(c) {
   if (!c.running) return block("Several computers as one", h("p", { class: "hint" }, "exo joins the computers on your network to run a model that is too large for one. Install and start it on each, then come back here. ", h("a", { href: c.guide, target: "_blank", rel: "noreferrer" }, "How to install exo")));
   const pick = h("select", { id: "cluster-model" }, c.models.map((m) => h("option", { value: m }, c.loaded.includes(m) ? `${m} (loaded)` : m)));
@@ -752,7 +767,7 @@ const views = {
   } },
 
   settings: { name: "Settings", async draw() {
-    const [s, o, away, group] = await Promise.all([api("/api/settings"), api("/api/overview"), api("/api/away"), api("/api/cluster")]);
+    const [s, o, away, group, parts] = await Promise.all([api("/api/settings"), api("/api/overview"), api("/api/away"), api("/api/cluster"), api("/api/extras")]);
     const theme = localStorage.getItem("rose_theme") || "dark";
     const models = [...new Set([s.llm_model, ...(o.models || [])])].map((m) => [m, m]);
     return page("Settings", null,
@@ -776,7 +791,7 @@ const views = {
         toggle("Start with this computer", "ROSE opens when you sign in.", s.autostart, null, "autostart"), toggle("Morning briefing", "When ROSE starts.", s.morning_brief_enabled, null, "morning_brief_enabled"), toggle("Speak up now and then", "A short check-in after a long silence.", s.proactive_enabled, null, "proactive_enabled"),
         field("Quiet from", "quiet_from", { type: "time", value: s.quiet_from }, "In quiet hours ROSE holds headlines and check-ins, and doesn't read warnings aloud. Leave both empty to turn this off."), field("Quiet until", "quiet_to", { type: "time", value: s.quiet_to })),
       block("Appearance", h("div", { class: "form" }, h("div", {}, h("label", { htmlFor: "theme" }, "Theme"), h("select", { id: "theme", onchange: (e) => { localStorage.setItem("rose_theme", e.target.value); applyTheme(); } }, [["dark", "Dark"], ["light", "Light"], ["auto", "Match this device"]].map(([v, t]) => h("option", { value: v, selected: v === theme }, t)))))),
-      wakeBlock(s), cloneBlock(s), phonesBlock(s, away), clusterBlock(group));
+      extrasBlock(parts.extras), wakeBlock(s), cloneBlock(s), phonesBlock(s, away), clusterBlock(group));
   } },
 };
 

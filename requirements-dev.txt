@@ -1,4 +1,8 @@
 -r requirements.txt
+-r requirements/voice.txt
+-r requirements/browser.txt
+-r requirements/camera.txt
+-r requirements/desktop.txt
 pytest
 pytest-asyncio
 httpx

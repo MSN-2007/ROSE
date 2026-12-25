@@ -25,7 +25,7 @@ Before making any code or documentation changes, every agent MUST:
 
 1. **Security Broker is Mandatory**: Never bypass `actions/security_broker.py` for any Tier 2/3 actions (file deletion, destructive writes, system modifications, financial actions, purchasing). New tools default to the highest plausible tier until explicitly downgraded in human review.
 2. **Local-First Default**: Prioritize local inference (Ollama / llama.cpp / exo), local storage (SQLite / JSON), local STT/TTS (`faster-whisper` / Kokoro), and offline execution over cloud dependencies.
-3. **Dependency Sandboxing**: Test any new unvetted dependency in isolation (`sandboxes/` or a disposable venv) before adding it to `requirements.txt` or the primary environment.
+3. **Dependency Sandboxing**: Test any new unvetted dependency in isolation (`sandboxes/` or a disposable venv) before adding it to `requirements.txt` (small core packages only; large ones go in `requirements/` and `core/extras.py`) or the primary environment.
 4. **Preserve Documentation Integrity**: Update `LOGS.md` on every task/handoff, append to `PROGRESS.md` at session end, and update `FEATURES.md`, `STANDARDS.md`, `GAP_ANALYSIS.md`, or `readme.md` whenever architecture or capabilities change.
 5. **No Secrets in Git**: Never hardcode or commit API keys, tokens, OTPs, or credentials. Use environment variables or git-ignored local files (`config/api_keys.json`).
 6. **Verify Before Handoff**: Always run the verification suite (`python run_tests.py`) after code changes and record the exact test result in `LOGS.md` and `PROGRESS.md`.

@@ -279,3 +279,11 @@ Copy and append this template under **Agent Activity Log** (newest entries at th
   - Plain facts ("I live in ...") skip the note, because they are saved more reliably without it.
   - The note is copied into about 1 reply in 30, so `_WithoutNote` in `core/llm_client.py` has to stay.
 - **Handoff / Next Step:** Short facts are still missed at times: "I'm a teacher" isn't saved, and "I live in Jaipur" checks the weather. It was like that before.
+
+### [2026-12-25 UTC] — 404Vardan (cloud session) — Small core install, large parts on demand
+- **Branch / Commit:** `main`
+- **Scope:** `requirements.txt` is now the small core. Voice, browser, camera and desktop window moved to `requirements/` and are added in Settings or with `setup.py --add`. Setup uses `uv`, no longer downloads Chromium where Edge or Chrome is installed, and offers a smaller model or none.
+- **Files Touched:** `core/extras.py` (new), `requirements/` (new), `setup.py` (not `pick_model()`), `start.bat`, `main.py`, `core/headless_ui.py`, `core/stt.py`, `core/meeting.py`, `core/local_orchestrator.py`, `core/tool_dispatcher.py`, `actions/page_3d.py`, `actions/screen_processor.py`, dashboard, tests, workflow
+- **Verification:** A fresh install on Linux took 12 seconds. ROSE started, Voice was added with the button and transcribed a real recording after a restart.
+- **Decisions / Gotchas:** An existing `.venv` keeps everything it has. Without the desktop window, ROSE opens as an app window in Edge or Chrome.
+- **Handoff / Next Step:** Try the app window and each Add button on a real Windows computer.

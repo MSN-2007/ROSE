@@ -1034,9 +1034,12 @@ def main() -> None:
     from core.logs import setup_logging
     setup_logging()
     get_trace_logger().close_open_runs()
-    if args.headless:
-        from core.headless_ui import HeadlessUI
+    from core import extras
+    from core.headless_ui import HeadlessUI, open_dashboard
+    if args.headless or not extras.have("desktop"):
         ui: Any = HeadlessUI()
+        if not args.headless:   # without the desktop window, the dashboard opens in one of its own
+            threading.Thread(target=open_dashboard, daemon=True).start()
     else:
         from ui import JarvisUI
         ui = JarvisUI("face.png")

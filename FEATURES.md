@@ -78,6 +78,9 @@ Agents: only build items under "Core roadmap." Items under "Proposed additions" 
 - [x] Agent loop guards: stop button, repeated calls, unreadable arguments, skill tools (ref: core/local_orchestrator.py)
 - [x] OS startup registration: "Start with this computer" in Settings (tested against a stand-in home folder) (ref: actions/startup_manager.py)
 
+## Phase 9 — Small install (requested by the user on 2026-12-25)
+- [x] Core install of 65 MB instead of 324 MB; voice, browser control, camera and desktop window are added in Settings (ref: core/extras.py)
+
 ## Phase 8 — Everyday helpers (approved by the user on 2026-12-24)
 - [x] Session handoff between desktop and phone: one conversation, and a device that joins mid-answer sees that ROSE is working (ref: dashboard/server.py)
 - [x] File organiser that sorts by what files are about: plan, one approval, undo. It reads names and document text, not pictures (ref: actions/sort_files.py)

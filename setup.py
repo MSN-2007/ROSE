@@ -1,10 +1,11 @@
 """
 setup.py — installs everything ROSE needs. Run: python setup.py
 
-Creates a private Python environment in .venv, installs the packages, the
-browser ROSE automates, Ollama, a language model that suits this computer and
-the speech model. Safe to run again: finished steps are skipped. Use --yes to
-accept every step and --check to only see what is missing.
+Creates a private Python environment in .venv, installs the core packages, and
+offers Ollama with a language model. The large parts (voice, browser control,
+camera, desktop window) are added later in Settings, or here with --add or
+--full. Safe to run again: finished steps are skipped. Use --yes to accept
+every step and --check to only see what is missing.
 """
 from __future__ import annotations
 
@@ -19,12 +20,15 @@ import time
 import urllib.request
 from pathlib import Path
 
+from core import extras
+
 ROOT = Path(__file__).resolve().parent
 VENV = ROOT / ".venv"
 WINDOWS = platform.system() == "Windows"
 PYTHON = VENV / ("Scripts/python.exe" if WINDOWS else "bin/python")
+START = "start.bat" if WINDOWS else "./start.sh"
 OLLAMA = "http://127.0.0.1:11434"
-SPEECH_MODEL = "base"
+SMALL_MODEL = "qwen3.5:2b"
 
 
 def run(*cmd: object, **kwargs: object) -> bool:
@@ -63,12 +67,25 @@ def packages() -> bool:
     if sys.prefix == sys.base_prefix and not PYTHON.exists() and not run(sys.executable, "-m", "venv", VENV):
         print("   Could not create .venv. On Ubuntu or Debian, run: sudo apt install python3-venv")
         return False
-    return run(PYTHON, "-m", "pip", "install", "--upgrade", "pip", "-q") and run(
-        PYTHON, "-m", "pip", "install", "-r", "requirements.txt")
+    run(PYTHON, "-m", "pip", "install", "uv", "-q", "--disable-pip-version-check")   # faster, but pip alone also works
+    try:
+        extras.pip_install(PYTHON, ROOT / "requirements.txt")
+    except RuntimeError as e:
+        print(f"   {e}")
+        return False
+    return True
 
 
-def browser() -> bool:
-    return run(PYTHON, "-m", "playwright", "install", "chromium")
+def add(name: str) -> bool:
+    extra = extras.EXTRAS[name]
+    print(f"{extra.title}, {extra.megabytes} MB")
+    try:
+        extras.install(name, PYTHON)
+    except RuntimeError as e:
+        print(f"   {e}")
+        return False
+    print("   Added.")
+    return True
 
 
 def ollama_path() -> str | None:
@@ -82,6 +99,20 @@ def models() -> list[str] | None:
             return [m["name"] for m in json.load(r).get("models", [])]
     except (OSError, ValueError):
         return None
+
+
+def choose_model(best: str, yes: bool) -> str:
+    """The model to download, or '' for none."""
+    if yes:
+        return best
+    print(f"   1  {best}: best for this computer, a few gigabytes")
+    print(f"   2  {SMALL_MODEL}: a smaller download, but it makes more mistakes" if best != SMALL_MODEL else "   2  the same one")
+    print("   3  None now. Use Google Gemini or another online model with your own key, in Settings")
+    try:
+        choice = input("   Which one? [1] ").strip()
+    except EOFError:
+        return ""
+    return {"": best, "1": best, "2": SMALL_MODEL}.get(choice, "")
 
 
 def install_ollama(yes: bool) -> bool:
@@ -117,19 +148,12 @@ def language_model(yes: bool) -> bool:
     if chat:
         print(f"   Already have {', '.join(chat[:4])}.")
         return True
-    model = pick_model(memory_gb())
-    if not ask(f"Download {model}? It is a few gigabytes.", yes) or not run(exe, "pull", model):
+    model = choose_model(pick_model(memory_gb()), yes)
+    if not model:
+        return True   # chose to use an online model
+    if not run(exe, "pull", model):
         return False
     return run(PYTHON, "-c", f"from memory.config_manager import update_config; update_config({{'llm_model': {model!r}}})")
-
-
-def speech() -> bool:
-    code = f"from faster_whisper import WhisperModel; WhisperModel({SPEECH_MODEL!r}, device='cpu', compute_type='int8')"
-    return run(PYTHON, "-c", code)
-
-
-def wake_word() -> bool:
-    return run(PYTHON, "-c", "from core.wake_word import download_models; download_models()")
 
 
 def voice_cloning() -> bool:
@@ -151,11 +175,14 @@ def check() -> bool:
     ready = PYTHON.exists()
     print(f"   {'ok' if ready else 'missing'}: Python environment")
     if ready:
-        for module, what in (("fastapi", "dashboard"), ("PyQt6.QtWidgets", "desktop window"), ("faster_whisper", "voice to text"),
-                             ("sounddevice", "microphone and speakers"), ("playwright", "browser control")):
-            ok = run(PYTHON, "-c", f"import {module}", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        def works(module: str) -> bool:
+            return run(PYTHON, "-c", f"import {module}", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for module, what in (("fastapi", "dashboard"), ("sounddevice", "microphone and speakers")):
+            ok = works(module)
             ready = ready and ok
             print(f"   {'ok' if ok else 'missing'}: {what}")
+        for name, extra in extras.EXTRAS.items():
+            print(f"   {'ok' if works(extra.modules[0]) else 'not added'}: {extra.title} (extra part, python setup.py --add {name})")
     have = models()
     print(f"   {'ok: language model ' + have[0] if have else 'missing: language model (Ollama is not running or has no model)'}")
     return ready and bool(have)
@@ -165,6 +192,8 @@ def main() -> int:
     global PYTHON
     parser = argparse.ArgumentParser(description="Install everything ROSE needs")
     parser.add_argument("--yes", action="store_true", help="accept every step")
+    parser.add_argument("--add", action="append", choices=list(extras.EXTRAS), default=[], help="add one large part")
+    parser.add_argument("--full", action="store_true", help="add every large part")
     parser.add_argument("--voice-cloning", action="store_true", help="also install voice cloning, a few gigabytes")
     parser.add_argument("--check", action="store_true", help="only report what is missing")
     args = parser.parse_args()
@@ -176,18 +205,23 @@ def main() -> int:
     if args.check:
         return 0 if check() else 1
 
+    if args.add and (PYTHON.exists() or sys.prefix != sys.base_prefix):
+        return 0 if all([add(name) for name in args.add]) else 1
+
     print("1. Python packages")
     if not packages():
         print("\nThe packages did not install. The message above says why. Fix that, then run this again.")
         return 1
     missing = []
     for number, (title, step) in enumerate((
-            ("Browser for web tasks", browser), ("Ollama", lambda: install_ollama(args.yes)),
-            ("Language model", lambda: language_model(args.yes)), ("Speech recognition model", speech), ("Wake phrase models", wake_word),
-            ("Obsidian vault auto-setup", obsidian_vault)), 2):
+            ("Obsidian vault auto-setup", obsidian_vault), ("Ollama", lambda: install_ollama(args.yes)),
+            ("Language model", lambda: language_model(args.yes))), 2):
         print(f"{number}. {title}")
+        if number == 3:
+            print(f"   This is the big download. ROSE already starts without it: open another window and run {START}")
         if not step():
             missing.append(title)
+    missing += [extras.EXTRAS[name].title for name in (extras.EXTRAS if args.full else args.add) if not add(name)]
     if args.voice_cloning:
         print("Voice cloning")
         if voice_cloning():
@@ -195,7 +229,8 @@ def main() -> int:
         else:
             missing.append("Voice cloning")
     print("\nEverything is installed." if not missing else f"\nNot finished: {', '.join(missing)}. ROSE still starts without them.")
-    print(f"Start ROSE with {'start.bat' if WINDOWS else './start.sh'}")
+    print(f"Start ROSE with {START}")
+    print("Voice, browser control, the camera and the desktop window are extra parts. Add them in Settings when you want them.")
     return 0
 
 

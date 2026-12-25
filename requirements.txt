@@ -1,15 +1,12 @@
-PyQt6
 sounddevice
 google-genai
 pillow
 requests
 beautifulsoup4
 ddgs
-playwright
 pyautogui
 pyperclip
 pygetwindow
-opencv-python
 numpy
 mss
 psutil
@@ -34,5 +31,4 @@ python-dateutil
 icalendar
 recurring-ical-events
 edge-tts
-faster-whisper
 

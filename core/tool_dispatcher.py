@@ -15,6 +15,7 @@ from typing import Any, Callable
 
 from actions.security_broker import SecurityBroker, get_security_broker
 from actions.trace_logger import current_run
+from core.extras import explain
 from core.outside_text import READS_CODE, READS_OUTSIDE, OutsideText
 
 # tool -> (module, function). Called as fn(parameters=..., player=ui[, speak=...]).
@@ -214,7 +215,9 @@ class ToolDispatcher:
                 self.outside.add(result)
             return result
         except Exception as e:
-            status, result = "error", str(e)
+            status, result = "error", explain(e)
+            if result != str(e):
+                raise RuntimeError(result) from e
             raise
         finally:
             try:

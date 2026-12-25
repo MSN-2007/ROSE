@@ -22,6 +22,7 @@ from typing import Any, Awaitable, Callable
 import numpy as np
 
 from actions.coder import TOOLS as CODE_TOOLS
+from core import extras
 from core.meeting import get_recorder
 from actions.trace_logger import current_run, get_trace_logger
 from core import learning
@@ -503,16 +504,18 @@ class LocalOrchestrator:
         else:
             self._log(f"SYS: No language model at {url}. Instant commands still work. Install Ollama from "
                       f"https://ollama.com, then run: ollama pull {model}")
-        self._listener = await asyncio.to_thread(open_listener, self._config)
         stream = None
         try:
+            if not extras.have("voice"):
+                raise RuntimeError(extras.missing("voice"))
+            self._listener = await asyncio.to_thread(open_listener, self._config)
             import sounddevice as sd
             stream = sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype="float32",
                                     blocksize=CHUNK_FRAMES, callback=self._mic_callback)
             stream.start()
             self._log("SYS: Microphone on.")
         except Exception as e:
-            self._log(f"SYS: No microphone ({str(e).splitlines()[0]}). Type here or use the dashboard.")
+            self._log(f"SYS: The microphone is off. {str(e).splitlines()[0].rstrip('.')}. Type here or use the dashboard.")
         try:
             while True:
                 audio, woken = await self._audio.get()

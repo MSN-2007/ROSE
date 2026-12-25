@@ -22,3 +22,21 @@ jobs:
         with: { python-version: "3.12", cache: pip }
       - run: python -m pip install -q -r requirements-dev.txt
       - run: python run_tests.py
+  fresh-install:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    env: { PYTHONUTF8: "1" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Install the core
+        shell: bash
+        run: time python setup.py < /dev/null
+      - name: Start ROSE and open the dashboard
+        shell: bash
+        run: |
+          .venv/Scripts/python.exe -c "from core import extras; print(extras.installed_browser()); assert extras.installed_browser() and not extras.have('desktop')"
+          .venv/Scripts/python.exe main.py --headless > app.txt 2>&1 &
+          curl -sf --retry 40 --retry-delay 1 --retry-all-errors http://localhost:8000/ | grep -q rose-token || { cat app.txt; exit 1; }
+          cat app.txt

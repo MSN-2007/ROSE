@@ -53,6 +53,9 @@ class Recorder:
                 logger.exception("Could not show the recording state")
 
     def _open(self, callback: Callable) -> Any:
+        from core import extras
+        if not extras.have("voice"):
+            raise RuntimeError(extras.missing("voice"))
         import sounddevice as sd
         return sd.RawInputStream(samplerate=RATE, channels=1, dtype="int16", blocksize=RATE // 4, callback=callback)
 

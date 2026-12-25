@@ -564,3 +564,15 @@
 - Qwen3.5 4B is the default even with more memory. It picked the right tool more often than the 9B and is quicker.
 **Open questions / blockers:** Training needs about 200 good examples from real use. There are 0.
 **Next recommended task:** Use ROSE for real, then keep the 4B from using tools when someone only wants to talk.
+
+---
+
+## Session 22 — 2026-12-25 — 404Vardan (cloud session)
+
+**Worked on:** Making the install small and quick.
+**Status change:** Phase 9, small install: `[x]`
+**Files touched:** see the matching entry in `LOGS.md`
+**Tests:** whole suite on Linux, and a fresh install that was started and used
+**Decisions/assumptions made:** The desktop window is optional, because the dashboard does everything and opens in its own window.
+**Open questions / blockers:** none
+**Next recommended task:** Try it on a real Windows computer.

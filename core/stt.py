@@ -9,6 +9,8 @@ from typing import Any
 
 import numpy as np
 
+from core.extras import explain, have, missing
+
 MIXED = "en+hi"
 _shared: tuple[tuple[str, str], Any] | None = None
 _lock = threading.Lock()
@@ -22,6 +24,8 @@ def transcribe(audio: np.ndarray, config: dict[str, Any]) -> str:
         if _shared is None or _shared[0] != wanted:
             engine = WhisperSTT(*wanted)
             if engine._model is None:
+                if not have("voice"):
+                    raise RuntimeError(missing("voice"))
                 raise RuntimeError(f"Speech recognition isn't ready ({engine.error}). Run: python setup.py")
             _shared = (wanted, engine)
         return _shared[1].transcribe(audio)
@@ -29,7 +33,10 @@ def transcribe(audio: np.ndarray, config: dict[str, Any]) -> str:
 
 def read_audio(path: Any) -> np.ndarray:
     """Any audio file as float32 mono 16 kHz. faster-whisper's own reader breaks on newer versions of `av`."""
-    import av
+    try:
+        import av
+    except ImportError as e:
+        raise RuntimeError(explain(e)) from e
     parts: list[np.ndarray] = []
     with av.open(str(path)) as recording:
         if not recording.streams.audio:
@@ -69,7 +76,7 @@ class WhisperSTT:
             self._model = WhisperModel(model_name, device=device, compute_type=compute)
             print(f"[STT] Whisper '{model_name}' ready ({device})")
         except Exception as e:
-            self.error = str(e).splitlines()[0][:200] if str(e) else type(e).__name__
+            self.error = explain(e).splitlines()[0][:200] if str(e) else type(e).__name__
             print(f"[STT] Whisper STT unavailable ({e}) — running in text/dashboard mode.")
 
     def transcribe(self, audio: np.ndarray) -> str:

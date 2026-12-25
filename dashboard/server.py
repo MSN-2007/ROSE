@@ -425,6 +425,23 @@ class DashboardServer:
             return {**await asyncio.to_thread(collect), "pending": len(get_security_broker().get_pending_approvals()), "meeting": get_recorder().state(),
                     "assistant_name": load_api_keys().get("assistant_name") or "ROSE"}
 
+        # Extra parts
+        @app.get("/api/extras", dependencies=api)
+        async def extras_get() -> dict:
+            from core import extras
+            return {"extras": await asyncio.to_thread(extras.status)}
+
+        @app.post("/api/extras/{name}", dependencies=api)
+        async def extras_add(name: str) -> dict:
+            from core import extras
+            try:   # a fixed list from this repository, chosen by the user, so no approval step
+                await asyncio.to_thread(extras.install, name)
+            except ValueError as e:
+                raise HTTPException(404, str(e)) from None
+            except RuntimeError as e:
+                return {"ok": False, "error": str(e)}
+            return {"ok": True, "message": f"{extras.EXTRAS[name].title} is added. Close ROSE and start it again to use it."}
+
         # Meetings
         @app.get("/api/meetings", dependencies=api)
         async def meetings() -> dict:

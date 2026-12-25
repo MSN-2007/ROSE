@@ -6,9 +6,31 @@ display. It has the same members as ui.JarvisUI; the web dashboard is the screen
 """
 from __future__ import annotations
 
+import socket
+import subprocess
 import sys
 import threading
+import time
+import webbrowser
 from typing import Any, Callable
+
+
+def open_dashboard(port: int = 8000, wait: float = 60) -> bool:
+    """Show the dashboard once it answers, as a window of its own where Edge or Chrome is installed."""
+    from core.extras import installed_browser
+    url, end = f"http://localhost:{port}", time.monotonic() + wait
+    while time.monotonic() < end:
+        try:
+            socket.create_connection(("127.0.0.1", port), 1).close()
+            break
+        except OSError:
+            time.sleep(0.3)
+    else:
+        return False
+    if browser := installed_browser():
+        subprocess.Popen([str(browser), f"--app={url}"])
+        return True
+    return webbrowser.open(url)
 
 
 class _Root:

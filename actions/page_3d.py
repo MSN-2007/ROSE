@@ -66,8 +66,7 @@ def check(page: str, three: Path | None = None, picture: Path | None = None) -> 
         try:
             from playwright.sync_api import sync_playwright
             with sync_playwright() as p:
-                browser = p.chromium.launch(executable_path=os.environ.get("CHROME_PATH") or None,
-                                            args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
+                browser = _open_browser(p)
                 tab = browser.new_page(viewport={"width": 640, "height": 400})
                 tab.route("**/*", serve)
                 tab.on("pageerror", lambda e: errors.append(_where(e, page)))
@@ -84,6 +83,17 @@ def check(page: str, three: Path | None = None, picture: Path | None = None) -> 
     if offline:
         return None
     return "" if _has_content(shot) else "The scene is empty. Check scene.add, and that the camera is far enough away and not inside an object."
+
+
+def _open_browser(p: Any) -> Any:
+    """Playwright's own Chromium when it is there, otherwise the Edge or Chrome on this computer."""
+    path, last = os.environ.get("CHROME_PATH"), None
+    for choice in [{"executable_path": path}] if path else [{}, {"channel": "msedge"}, {"channel": "chrome"}]:
+        try:
+            return p.chromium.launch(args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"], **choice)
+        except Exception as e:
+            last = e
+    raise RuntimeError(f"no browser could be opened ({last})")
 
 
 def _where(error: Any, page: str) -> str:

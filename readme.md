@@ -42,7 +42,30 @@ cd ROSE
 python setup.py
 ```
 
-Setup installs the Python packages, a browser for web tasks, [Ollama](https://ollama.com/download), a language model that suits your memory, and the speech model. It asks before the big downloads. On Linux, or if Ollama can't be installed for you, it gives you the link. Run it again any time: finished steps are skipped.
+Setup downloads a small core of about 65 MB, then offers the language model, which is the big part:
+
+| Choice | Good to know |
+|---|---|
+| **A local model** through [Ollama](https://ollama.com/download) | Private and free, a few gigabytes. You can start ROSE while it downloads |
+| **A smaller local model** | A smaller download, but it makes more mistakes |
+| **None** | Use Google Gemini or another online model with your own key. Add it in Settings |
+
+Run setup again any time: finished steps are skipped.
+
+**Add the rest when you want it**, in Settings under **Extra parts**:
+
+| Part | Download | What for |
+|---|---|---|
+| Voice | 230 MB | Talking, dictation, meetings and the wake phrase |
+| Browser control | 43 MB | Filling in pages and testing 3D pages, with the Edge or Chrome you have |
+| Camera | 48 MB | Showing ROSE something |
+| Desktop window | 85 MB | A separate window with live meters |
+
+To get everything at once:
+
+```bash
+python setup.py --full
+```
 
 Then start ROSE. On Windows, double-click `start.bat` or run:
 
@@ -62,11 +85,11 @@ If something doesn't work, see what is missing:
 python setup.py --check
 ```
 
-The desktop window opens, and the dashboard is at **http://localhost:8000**. Choose **Start privately** to keep everything local, or enter a Gemini API key to use Google's live voice model.
+ROSE opens in a window of its own, and in any browser at **http://localhost:8000**. To use Google's live voice model instead of a local one, enter a Gemini API key in Settings.
 
-### Without the desktop window
+### Without any window
 
-This uses less memory and suits servers and small machines. Everything still works from the dashboard.
+This suits servers and small machines. Everything works from the dashboard.
 
 ```bash
 python main.py --headless
