@@ -92,3 +92,11 @@ def test_every_part_has_its_file_and_developers_get_all():
     for name in extras.EXTRAS:
         package = (ROOT / "requirements" / f"{name}.txt").read_text().strip()
         assert package and package.lower() not in core and f"requirements/{name}.txt" in dev
+
+
+def test_pip_gets_somewhere_to_print_without_a_console(monkeypatch):
+    asked = []
+    monkeypatch.setattr(extras.subprocess, "run", lambda command, **k: asked.append(k) or subprocess.CompletedProcess(command, int("uv" in command), "", ""))
+    monkeypatch.setattr(sys, "__stdout__", None)
+    extras.pip_install(sys.executable, ROOT / "requirements" / "camera.txt")
+    assert asked[-1]["stdout"] == subprocess.DEVNULL

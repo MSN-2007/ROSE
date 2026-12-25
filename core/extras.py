@@ -73,7 +73,9 @@ def pip_install(python: Path | str, requirements: Path) -> None:
     pip = [str(python), "-m", "pip", "install", "--disable-pip-version-check", "-r", str(requirements)]
     uv = [str(python), "-m", "uv", "pip", "install", "--python", str(python), "-r", str(requirements)]
     if subprocess.run(uv, cwd=ROOT, capture_output=True).returncode:
-        done = subprocess.run(pip, cwd=ROOT, stderr=subprocess.PIPE, text=True)
+        # Opened from its icon ROSE has no console, and pip stops when it has nowhere to print
+        out = None if sys.__stdout__ else subprocess.DEVNULL
+        done = subprocess.run(pip, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.PIPE, text=True, errors="replace")
         if done.returncode:
             raise RuntimeError(f"The packages did not install: {(done.stderr.strip().splitlines() or ['no reason given'])[-1][:300]}")
 
