@@ -1091,7 +1091,7 @@ TOOL_DECLARATIONS = [
     },
     {
         "name": "study",
-        "description": "Question cards from the user's own notes, repeated just before they are forgotten. Use it to make cards and to quiz the user.",
+        "description": "Question cards on any topic, from the user's own notes if there are some, repeated just before they are forgotten. Use it to make cards and to quiz the user.",
         "parameters": {
             "type": "OBJECT",
             "properties": {

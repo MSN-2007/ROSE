@@ -147,7 +147,7 @@ def cards(monkeypatch, tmp_path):
     notes = tmp_path / "bio.md"
     notes.write_text("Photosynthesis happens in the chloroplast.")
     from actions.study import make_cards
-    assert make_cards("Biology", str(notes)) == ("Biology", 2)
+    assert make_cards("Biology", str(notes)) == ("Biology", 2, True)
     return notes
 
 
@@ -170,6 +170,18 @@ def test_making_cards_twice_adds_no_copies(cards):
     from actions.study import make_cards
     with pytest.raises(RuntimeError):
         make_cards("Biology", str(cards))
+
+
+def test_cards_on_a_topic_without_notes_say_where_they_come_from(cards, monkeypatch):
+    import core.ai
+    from actions import study
+    asked = []
+    monkeypatch.setattr(study, "_material", lambda topic, path: "")
+    monkeypatch.setattr(core.ai, "generate_text", lambda prompt, **k: asked.append(prompt) or "Q: What is a volcano?\nA: An opening in the crust")
+    assert "not from your notes" in study.study({"action": "make", "topic": "Volcanoes", "count": 1})
+    assert "NOTES" not in asked[0] and {d["deck"] for d in study.decks()} == {"Biology", "Volcanoes"}
+    with pytest.raises(ValueError):   # an empty file is a mistake, not a reason to make things up
+        study.make_cards("Volcanoes", str(cards))
 
 
 def test_deleting_cards_through_the_model_needs_approval(cards, dispatcher):

@@ -1,5 +1,5 @@
 """
-actions/study.py — question cards made from the user's own notes, asked again just before they are forgotten.
+actions/study.py — question cards made from the user's own notes, or from general knowledge without any, asked again just before they are forgotten.
 
 A right answer makes the wait longer, a wrong one brings the card back within minutes. The
 timing follows SM-2, the method behind most flashcard programs. Cards live in memory/rose.db.
@@ -34,25 +34,27 @@ def _parse(reply: str) -> list[tuple[str, str]]:
     return [(q[:500], a[:1000]) for q, a in clean if len(q) > 5 and a]
 
 
-def make_cards(topic: str, path: str = "", count: int = 8) -> tuple[str, int]:
+def make_cards(topic: str, path: str = "", count: int = 8) -> tuple[str, int, bool]:
+    """The deck, how many cards were made, and whether they come from the user's own notes."""
     from core.ai import generate_text
     topic, path = topic.strip(), path.strip()
     if not topic and not path:
         raise ValueError("Give a topic or a file.")
     deck = (topic or Path(path).stem)[:60]
     text = _material(topic, path).strip()
-    if not text:
-        raise ValueError(f"I found nothing about {deck} in your documents. Add your notes on the Memory page, or give a file.")
+    if not text and path:
+        raise ValueError(f"There is no text in {path}.")
     count = max(1, min(20, count))
     known = {r["question"].lower() for r in get_db().all("SELECT question FROM cards WHERE deck=?", (deck,))}
     new: list[tuple[str, str]] = []
     # Long notes are taken in parts, so that the end gets questions too.
-    parts = [text[i:i + 7000] for i in range(0, min(len(text), 28_000), 7000)]
+    parts = [text[i:i + 7000] for i in range(0, min(len(text), 28_000), 7000)] or [""]
     for part in parts:
         want = -(-count // len(parts))
         reply = generate_text(
-            f"Write {want} study questions with short answers about {topic or 'these notes'}, using only the notes below. Ask about "
-            "understanding as well as facts. Use the language of the notes. Reply only in this form:\nQ: ...\nA: ...\n\nNOTES:\n" + part, timeout=600)
+            f"Write {want} study questions with short answers about {topic or 'these notes'}, "
+            + ("using only the notes below" if part else "using only well-known facts you are sure of") + ". Ask about understanding as well as facts. "
+            + ("Use the language of the notes. " if part else "") + "Reply only in this form:\nQ: ...\nA: ..." + (f"\n\nNOTES:\n{part}" if part else ""), timeout=600)
         for q, a in _parse(reply):
             if q.lower() not in known:
                 known.add(q.lower())
@@ -62,7 +64,7 @@ def make_cards(topic: str, path: str = "", count: int = 8) -> tuple[str, int]:
     new = new[:count]
     with get_db().write() as db:
         db.executemany("INSERT INTO cards(deck, question, answer, due) VALUES (?,?,?,?)", [(deck, q, a, time.time()) for q, a in new])
-    return deck, len(new)
+    return deck, len(new), bool(text)
 
 
 def next_card(deck: str = "") -> dict[str, Any] | None:
@@ -103,8 +105,9 @@ def remove_deck(deck: str) -> int:
 def study(parameters: dict, player: Any = None) -> str:
     action, deck = str(parameters.get("action") or "next").lower(), str(parameters.get("topic") or "").strip()
     if action == "make":
-        name, made = make_cards(deck, str(parameters.get("path") or ""), int(parameters.get("count") or 8))
-        return f"Made {made} cards about {name}. They are on the Study page, or ask me to quiz you."
+        name, made, own = make_cards(deck, str(parameters.get("path") or ""), int(parameters.get("count") or 8))
+        source = "" if own else " Tell the user this: they come from general knowledge, not from your notes, so check them against your book."
+        return f"Made {made} cards about {name}.{source} They are on the Study page, or ask me to quiz you."
     if action == "next":
         card = next_card(deck)
         if not card:
