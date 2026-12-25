@@ -775,7 +775,7 @@ const views = {
       card ? block(`${due} to go`, h("article", { class: "approval" }, h("p", { class: "hint" }, card.deck), h("h2", {}, card.question), h("div", {}, reveal), answer))
         : block(null, empty(d.decks?.length ? `All done for now. The next card is due ${when(upcoming * 1000)}.` : "No cards yet. Make some below.")),
       block("Make cards", form("Make cards", async (v) => { toast("Writing questions. This can take a minute."); await act(api("/api/study/make", { body: { ...v, count: Number(v.count) } }), "The cards are ready."); },
-        field("Topic", "topic", { placeholder: "Photosynthesis" }, "ROSE looks for it in the documents you added on the Memory page."),
+        field("Topic", "topic", { placeholder: "Photosynthesis" }, "ROSE looks for it in the documents you added on the Memory page. Without any, it uses general knowledge."),
         field("Or one file", "path", {}, "Full path of a PDF, Word or text file on the computer running ROSE."),
         field("How many", "count", { type: "number", min: 1, max: 20, value: 8 }))),
       block("Topics", rows(d.decks, (x) => li(x.deck, `${x.cards} cards, ${x.due} due`, remove("Delete", `/api/study?deck=${encodeURIComponent(x.deck)}`)), "Nothing here yet.")));
@@ -867,6 +867,7 @@ const views = {
         field("Gemini API key", "gemini_api_key", { type: "password", autocomplete: "off", placeholder: s.gemini_key_set ? "Saved. Leave empty to keep it" : "" }),
         field("Local model", "llm_model", o.models?.length ? { options: models, value: s.llm_model } : { value: s.llm_model }, o.model_online ? "Larger models follow skills and use tools more reliably." : "The model server isn't running. See Models on this computer, below."),
         toggle("Think before answering", "Better on hard problems, but much slower. Only for models that can.", s.llm_thinking, null, "llm_thinking"),
+        field("Free the graphics card", "llm_keep_minutes", { options: [["0", "Never, for the quickest answers"], ["5", "After 5 quiet minutes"], ["15", "After 15 quiet minutes"], ["60", "After an hour"]], value: String(s.llm_keep_minutes) }, "The model takes several gigabytes, even after ROSE is closed. Free it if you also play games or render video. The next answer then takes longer."),
         field("Model server", "llm_provider", { options: [["ollama", "Ollama"], ["openai", "LM Studio, Jan or another OpenAI-style server"]], value: s.llm_provider }), field("Server address", "llm_url", { value: s.llm_url }, "A hosted OpenAI-style service works too. Your requests then leave this computer."),
         field("Key for that service", "llm_api_key", { type: "password", autocomplete: "off", placeholder: s.llm_key_set ? "Saved. Leave empty to keep it" : "" }, "Only for hosted services. Not needed for Ollama."),
         h("h2", {}, "Voice"), field("Speaking voice", "tts_engine", { options: [["kokoro", "Natural voice (private)"], ["edgetts", "Microsoft Edge (online)"], ["xtts", "My cloned voice (private)"], ["off", "Off"]], value: s.tts_engine }),

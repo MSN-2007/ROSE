@@ -61,7 +61,7 @@ _CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'
 _SETTINGS: dict[str, tuple[type, Any]] = {
     "chat_days": (int, 90), "assistant_name": (str, "ROSE"), "user_name": (str, ""), "city": (str, ""), "mode": (str, ""),
     "llm_provider": (str, "ollama"), "llm_url": (str, "http://localhost:11434"), "llm_model": (str, "qwen3.5:4b"),
-    "llm_context": (int, 8192), "llm_thinking": (bool, False), "embed_model": (str, ""), "image_url": (str, "http://127.0.0.1:7860"),
+    "llm_context": (int, 8192), "llm_thinking": (bool, False), "llm_keep_minutes": (int, 0), "embed_model": (str, ""), "image_url": (str, "http://127.0.0.1:7860"),
     "tts_engine": (str, "kokoro"), "kokoro_voice": (str, "af_heart"), "stt_model": (str, "base"), "stt_language": (str, ""), "wake_word_enabled": (bool, False),
     "morning_brief_enabled": (bool, True), "proactive_enabled": (bool, True), "learning_enabled": (bool, True),
     "update_check": (bool, True), "quiet_from": (str, ""), "quiet_to": (str, ""),
@@ -946,6 +946,8 @@ class DashboardServer:
                     raise HTTPException(400, f"{key} can't be '{value}'.")
                 if key in ("quiet_from", "quiet_to") and value and not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", value):
                     raise HTTPException(400, "Times look like 22:30.")
+                if key == "llm_keep_minutes" and not 0 <= value <= 1440:
+                    raise HTTPException(400, "Choose between 0 and 1440 minutes.")
                 if key == "chat_days" and not 8 <= value <= 3650:
                     raise HTTPException(400, "Choose between 8 and 3650 days.")
                 if key in ("llm_url", "image_url") and not re.match(r"https?://", str(value)):

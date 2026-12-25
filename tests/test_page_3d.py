@@ -40,3 +40,12 @@ def test_the_start_of_the_prompt_stays_the_same():
     assert "edit_code" in [t["function"]["name"] for t in select_tools("thanks", keep=coding)]
     assert build_system_prompt() == build_system_prompt() and "build-3d-scene" in turn_context("make a 3js page")
     assert {**_options(1), "num_predict": 0} == {**_options(), "num_predict": 0}   # a difference would reload the model
+
+
+def test_the_model_is_unloaded_after_the_chosen_minutes():
+    from core.llm_client import _keep_alive
+    from memory.config_manager import update_config
+    assert _keep_alive() == -1
+    for value, sent in ((5, "5m"), ("15", "15m"), (0, -1), ("soon", -1), (-3, -1)):
+        update_config({"llm_keep_minutes": value})
+        assert _keep_alive() == sent

@@ -211,7 +211,7 @@ def warmup_model(system_prompt: str | None = None, tools: list | None = None) ->
         "model":      model,
         "messages":   messages,
         "stream":     False,
-        "keep_alive": -1,
+        "keep_alive": _keep_alive(),
         **_thinking(),
         # This is safe even without a GPU — Ollama silently ignores if n_gpu_layers=0
         "options":    _options(1),
@@ -236,6 +236,19 @@ MAX_REPLY_TOKENS = 4096   # a tool call can hold a whole file
 def _thinking() -> dict[str, bool]:
     """Newer models think at length before every answer, which takes a minute on a normal computer. Off unless chosen."""
     return {"think": True} if _load_config().get("llm_thinking") else {"think": False}
+
+
+def _keep_alive() -> int | str:
+    """How long Ollama keeps the model loaded after a reply. Always, unless a number of minutes is set.
+
+    Loading takes seconds with a graphics card and minutes without. A loaded model holds several gigabytes of the
+    card, even after ROSE is closed, so someone who also renders video or plays games wants it back.
+    """
+    try:
+        minutes = int(_load_config().get("llm_keep_minutes") or 0)
+    except (TypeError, ValueError):
+        minutes = 0
+    return f"{minutes}m" if minutes > 0 else -1
 
 
 def _options(reply_tokens: int = MAX_REPLY_TOKENS) -> dict[str, float]:
@@ -345,7 +358,7 @@ def call_llm_text(
         user_msg["images"] = images
     messages.append(user_msg)
 
-    payload = {"model": m, "messages": messages, "stream": False, "keep_alive": -1, **_thinking(), "options": _options()}
+    payload = {"model": m, "messages": messages, "stream": False, "keep_alive": _keep_alive(), **_thinking(), "options": _options()}
 
     t0 = time.time()
     try:
@@ -535,7 +548,7 @@ def call_llm_stream(
         "model":      model,
         "messages":   messages,
         "stream":     True,
-        "keep_alive": -1,
+        "keep_alive": _keep_alive(),
         **_thinking(),
         "options":    _options(),
     }
