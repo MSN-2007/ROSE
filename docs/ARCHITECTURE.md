@@ -203,6 +203,7 @@ flowchart LR
 ```
 
 - `core/local_models.py` downloads a language model through Ollama. `core/app_control.py` restarts and updates ROSE, makes the shortcut and keeps a second copy from starting.
+- `packaging/` builds the Windows installer: ROSE's files and a Python of its own, for one user. An installed copy has `installed.json` instead of git, and updates by downloading the files that changed.
 - `core/extras.py` lists the large parts (`requirements/*.txt`) that are not in the core install. Import such a package only where it is used; a missing one is then reported by name.
 - `core/code_check.py` reads code a model wrote before ROSE runs it, and refuses hidden code, saved keys and disk wiping. It catches obvious cases only, so approval stays.
 - `core/meeting.py` writes microphone sound straight to disk, then transcribes it. While it records, the voice engines get no sound.

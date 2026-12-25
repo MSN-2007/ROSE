@@ -13,7 +13,6 @@ Keep this table accurate so concurrent agents do not edit the same files simulta
 | Agent / Tool | Branch / Worktree | Claimed Files / Modules | Status | Started (UTC/Local) | Notes |
 |---|---|---|---|---|---|
 | 404Vardan (local, graphics card) | `main` | `evals/`, `training/`, `core/prompt.txt`, `core/prompting.py`, `core/llm_client.py`, `skills/library/build-3d-scene/`, `pick_model()` | In progress | 2026-12-24 | Model testing, tuning and training |
-| 404Vardan (cloud session) | `main` | `core/tts.py`, `core/extras.py`, `core/app_control.py`, `core/local_orchestrator.py` (voice output), `packaging/`, `setup.py` (not `pick_model()`), `.github/workflows/` | In progress | 2026-12-25 | Natural voice and Windows installer |
 
 ---
 
@@ -23,7 +22,6 @@ Add items here when handing off incomplete work, follow-up tests, or review task
 
 | Priority | Task / Scope | Target Files | From Agent | Status | Details / Next Step |
 |---|---|---|---|---|---|
-| Normal | Finish spoken Hinglish | `core/tts.py` | 404Vardan | Open | The speech model is in place. Left: try Kokoro's Hindi voice, which needs Python 3.12 or older |
 | Normal | Background wake-word listener | `core/wake_word.py`, `core/local_orchestrator.py` | Antigravity | Done | Built. Try it with real microphones and voices |
 
 ---
@@ -296,3 +294,15 @@ Copy and append this template under **Agent Activity Log** (newest entries at th
 - **Verification:** In a browser with a stand-in Ollama: no model, download, chat, restart, close. The speech model transcribed a real English recording. The workflow restarts and closes ROSE on Windows.
 - **Decisions / Gotchas:** Updates only fast-forward `main`, and stop when tracked files were changed here. ROSE's own start messages count as chat, so the setup card must not depend on an empty chat.
 - **Handoff / Next Step:** Real Ollama download on a Windows computer; Hinglish with a real microphone.
+
+### [2026-12-25 UTC] — 404Vardan (cloud session) — Natural voice and Windows installer
+- **Branch / Commit:** `main`
+- **Scope:** Kokoro now runs on ONNX, without PyTorch, as the "Natural voice" part (125 MB). It speaks English, Hindi and Hinglish in four voices. A Windows installer needs neither Python nor Git, and an installed copy updates itself from GitHub.
+- **Files Touched:** `core/tts.py`, `core/local_orchestrator.py`, `core/extras.py`, `core/app_control.py`, `requirements/speech.txt`, `packaging/` (new), `.github/workflows/installer.yml` (new), dashboard, tests
+- **Verification:** Real speech was made and written down again by the Hinglish speech model: "Thik hai, mainne kitchen ki light baandh kar di hai." It takes about a quarter of the playing time on 4 processor cores. The workflow installs ROSE on Windows, starts it, adds the voice, restarts, closes and removes it.
+- **Decisions / Gotchas:**
+  - espeak puts "(en)" around English words in Hindi text, and Kokoro reads that aloud, so it is removed.
+  - The older PyTorch `kokoro` package is no longer used. Add Natural voice instead.
+  - Installing again replaces the Python inside, so extra parts have to be added again. Updating from Settings keeps them.
+  - `kokoro-onnx` needs Python 3.13 or older. The installer brings 3.12.
+- **Handoff / Next Step:** Publish the first version from the "Windows installer" workflow, when the owner agrees. The installer isn't signed, so Windows shows a warning.

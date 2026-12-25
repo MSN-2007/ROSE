@@ -588,3 +588,15 @@
 **Decisions/assumptions made:** Updates come from `main` on GitHub and only when asked.
 **Open questions / blockers:** none
 **Next recommended task:** Try it on a real Windows computer.
+
+---
+
+## Session 24 — 2026-12-25 — 404Vardan (cloud session)
+
+**Worked on:** A natural voice in English and Hindi, and a Windows installer.
+**Status change:** Spoken Hinglish `[x]`; Windows installer `[~]`, not published
+**Files touched:** see the matching entry in `LOGS.md`
+**Tests:** whole suite; real speech; the installer on Windows in the workflow
+**Decisions/assumptions made:** The installer is for one user, so it needs no administrator.
+**Open questions / blockers:** The owner decides when to publish.
+**Next recommended task:** Publish version 1.0.0.

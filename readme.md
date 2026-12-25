@@ -59,6 +59,7 @@ Run setup again any time: finished steps are skipped.
 | Part | Download | What for |
 |---|---|---|
 | Voice | 230 MB | Talking, dictation, meetings and the wake phrase |
+| Natural voice | 125 MB | Spoken answers in English, Hindi and Hinglish, made on your computer |
 | Browser control | 43 MB | Filling in pages and testing 3D pages, with the Edge or Chrome you have |
 | Camera | 48 MB | Showing ROSE something |
 | Desktop window | 85 MB | A separate window with live meters |
