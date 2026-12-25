@@ -65,6 +65,9 @@ I'm so proud of Riya, text her congratulations on WhatsApp|send_message send_con
 I'm so angry at Rahul, tell him on WhatsApp I'm not coming|send_message send_connector_message|rahul
 tension ho rahi hai, kal baarish hogi kya Delhi mein|weather_report|delhi
 my dog is called Bruno|save_memory|bruno
+every day at 8 am tell me the top tech news|schedule_task use_skill|
+har somvar ko subah 9 baje gym yaad dilana|schedule_task use_skill|
+write a leave application to my principal for 2 days, I have fever|- use_skill|
 """
 
 # request | words that should appear, any one | most words allowed

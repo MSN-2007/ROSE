@@ -84,10 +84,23 @@ _FACT = re.compile(r"\b(?:my .{2,30}(?:\bname\b|\bcalled\b|\bbirthday\b)|my (?:n
                    r"|i(?:'m| am) (?:an? \w+$|allergic|vegetarian|vegan|from)|remember (?:that|this|it)|mera naam|meri? .{2,20} ka naam)", re.I)
 
 
+_WHEN = r"(?:day|morning|afternoon|evening|night|week|month|hour|weekday|weekend|(?:mon|tues|wednes|thurs|fri|satur|sun)day|\d+ (?:minutes|hours|days))"
+_HINTS_FOR = (
+    # The 4B set one reminder for "every day at 8" and said it would come daily.
+    (re.compile(rf"\b(?:(?:every|each) {_WHEN}|day every|daily|weekly|monthly|hourly)\b", re.I),
+     "If they want something at regular times, call schedule_task with action add. reminder works only once."),
+    # It tried to type a letter into whichever window was open.
+    (re.compile(r"\b(?:write|draft|likh\w*)\b.{0,40}\b(?:letter|application|essay|e-?mail|report|post|speech|paragraph|poem|story|article)\b"
+                r"|\b(?:letter|application|essay|e-?mail|speech|paragraph|poem|story)\b.{0,30}\blikh", re.I),
+     "Write the whole text in your reply. Don't type it into another app."),
+)
+
+
 def turn_context(request: str = "") -> str:
     """What changes per request: the time, the reply language and a skill that fits. Goes in front of the message."""
     now = datetime.now().astimezone()
     parts = [f"It is {now:%A, %d %B %Y, %H:%M (UTC%z)}.", *_dates(request, now.date())]
+    parts += [hint for pattern, hint in _HINTS_FOR if pattern.search(f"{request} {meaning(request)}")]
     if request and not _FACT.search(request.replace("\u2019", "'").strip(" .!")):
         parts.append(_DECIDE)
     if rule := reply_rule(request):
