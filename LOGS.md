@@ -338,3 +338,10 @@ Copy and append this template under **Agent Activity Log** (newest entries at th
 - **Verification:** Test suite, 505 passed, 6 skipped after joining with the installer work. Repeating requests and letters with the 4B: 20 of 20, against 13 of 20.
 - **Decisions / Gotchas:** Hints for one kind of request go in `_HINTS_FOR` in `core/prompting.py`, and are only added when they apply. General rules in `prompt.txt` had no effect on the 4B.
 - **Handoff / Next Step:** Not tried: microphone, voice, the desktop window, phone, sending messages. In a chat with notices from ROSE itself, one came out in Hinglish although the chat was in English.
+
+### [2026-12-25 UTC] — 404Vardan (cloud session) — Version 1.1.0 published
+- **Branch / Commit:** tag `v1.1.0` on `d672dea`
+- **Scope:** Moving between copies, news of versions, and the fixes from the first real use.
+- **Files Touched:** `LOGS.md`
+- **Verification:** The installer workflow and the test suite passed on Windows for this commit.
+- **Handoff / Next Step:** Microphone, voice, phone and the desktop window on a normal computer.
